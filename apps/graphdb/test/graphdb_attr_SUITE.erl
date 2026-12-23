@@ -82,7 +82,8 @@
 	create_value_attribute_under_parent/1,
 	create_value_attribute_bad_args/1,
 	named_wrappers_take_explicit_parent/1,
-	default_wrappers_preserve_parents/1,
+	default_parents/1,
+	instance_literals_survives_restart/1,
 	%% Lookups
 	get_attribute_returns_node/1,
 	get_attribute_not_found/1,
@@ -145,7 +146,8 @@ groups() ->
 			create_value_attribute_under_parent,
 			create_value_attribute_bad_args,
 			named_wrappers_take_explicit_parent,
-			default_wrappers_preserve_parents
+			default_parents,
+			instance_literals_survives_restart
 		]},
 		{lookups, [], [
 			get_attribute_returns_node,
@@ -464,7 +466,7 @@ seeds_retired_marker(_Config) ->
 %%=============================================================================
 
 %%-----------------------------------------------------------------------------
-%% create_name_attribute writes an attribute node under parent=6.
+%% create_name_attribute writes an attribute node under parent=12.
 %%-----------------------------------------------------------------------------
 create_name_attribute_basic(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
@@ -472,7 +474,7 @@ create_name_attribute_basic(_Config) ->
 	{ok, Nref} = graphdb_attr:create_name_attribute("TestName"),
 	{ok, Node} = graphdb_attr:get_attribute(Nref),
 	?assertEqual(attribute, Node#node.kind),
-	?assertEqual([6], Node#node.parents),
+	?assertEqual([?NREF_INST_NAME_ATTRS], Node#node.parents),
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "TestName"},
 		Node#node.attribute_value_pairs)).
 
@@ -486,7 +488,8 @@ create_literal_attribute_stores_type(_Config) ->
 	{ok, #{literal_type := Lt}} = graphdb_attr:seeded_nrefs(),
 	{ok, Nref} = graphdb_attr:create_literal_attribute("Weight", kilogram),
 	{ok, Node} = graphdb_attr:get_attribute(Nref),
-	?assertEqual([7], Node#node.parents),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	?assertEqual([IL], Node#node.parents),
 	AVPs = Node#node.attribute_value_pairs,
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "Weight"}, AVPs)),
 	?assert(lists:member(#{attribute => Lt, value => kilogram}, AVPs)).
@@ -506,8 +509,8 @@ create_relationship_attribute_pair(_Config) ->
 
 	{ok, Fwd} = graphdb_attr:get_attribute(FwdNref),
 	{ok, Rev} = graphdb_attr:get_attribute(RevNref),
-	?assertEqual([8], Fwd#node.parents),
-	?assertEqual([8], Rev#node.parents),
+	?assertEqual([?NREF_INST_REL_ATTRS], Fwd#node.parents),
+	?assertEqual([?NREF_INST_REL_ATTRS], Rev#node.parents),
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "Makes"},
 		Fwd#node.attribute_value_pairs)),
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "MadeBy"},
@@ -536,10 +539,10 @@ create_relationship_attribute_pair_atomic(_Config) ->
 	%% Each new node has exactly one parent->child arc into it and one
 	%% child->parent arc out of it (kind=taxonomy, char=24/23 from
 	%% the Attribute Relationships subtree).
-	%% Bootstrap nref 8 is the `Relationships` subtree under which all
-	%% relationship-attribute arc labels are filed.
+	%% Instance Relationships (16) is the default parent of arc labels.
 	{atomic, Out} = mnesia:transaction(fun() ->
-		mnesia:index_read(relationships, 8, #relationship.source_nref)
+		mnesia:index_read(relationships, ?NREF_INST_REL_ATTRS,
+			#relationship.source_nref)
 	end),
 	FwdInbound = [R || R <- Out,
 		R#relationship.target_nref =:= FwdNref,
@@ -563,8 +566,7 @@ create_relationship_attribute_rejects_bad_kind(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_relationship_attribute_pair/4 files both arc-label nodes under
-%% an explicit parent (here Instance Relationships, nref 16) instead of
-%% the default Relationships root (nref 8).
+%% an explicit parent (here Instance Relationships, nref 16).
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_pair_under_parent(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
@@ -607,14 +609,14 @@ create_relationship_attribute_pair_bad_parent(_Config) ->
 	?assertEqual(RelsBefore, mnesia:table_info(relationships, size)).
 
 %%-----------------------------------------------------------------------------
-%% create_relationship_type writes a grouping node under parent=8.
+%% create_relationship_type writes a grouping node under parent=16.
 %%-----------------------------------------------------------------------------
 create_relationship_type_basic(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
 	{ok, Nref} = graphdb_attr:create_relationship_type("Ownership"),
 	{ok, Node} = graphdb_attr:get_attribute(Nref),
-	?assertEqual([8], Node#node.parents),
+	?assertEqual([?NREF_INST_REL_ATTRS], Node#node.parents),
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "Ownership"},
 		Node#node.attribute_value_pairs)).
 
@@ -631,9 +633,10 @@ new_attribute_writes_taxonomy_arcs(_Config) ->
 	RelsAfter = mnesia:table_info(relationships, size),
 	?assertEqual(RelsBefore + 2, RelsAfter),
 
-	%% Parent (6) -> Child (Nref) with char=24 should exist
+	%% Parent (12) -> Child (Nref) with char=24 should exist
 	{atomic, ParentOut} = mnesia:transaction(fun() ->
-		mnesia:index_read(relationships, 6, #relationship.source_nref)
+		mnesia:index_read(relationships, ?NREF_INST_NAME_ATTRS,
+			#relationship.source_nref)
 	end),
 	?assert(lists:any(fun(R) ->
 		R#relationship.target_nref =:= Nref andalso
@@ -641,12 +644,12 @@ new_attribute_writes_taxonomy_arcs(_Config) ->
 		R#relationship.reciprocal =:= ?ARC_ATTR_PARENT
 	end, ParentOut)),
 
-	%% Child (Nref) -> Parent (6) with char=23 should exist
+	%% Child (Nref) -> Parent (12) with char=23 should exist
 	{atomic, ChildOut} = mnesia:transaction(fun() ->
 		mnesia:index_read(relationships, Nref, #relationship.source_nref)
 	end),
 	?assert(lists:any(fun(R) ->
-		R#relationship.target_nref =:= 6 andalso
+		R#relationship.target_nref =:= ?NREF_INST_NAME_ATTRS andalso
 		R#relationship.characterization =:= ?ARC_ATTR_PARENT andalso
 		R#relationship.reciprocal =:= ?ARC_ATTR_CHILD
 	end, ChildOut)).
@@ -689,7 +692,7 @@ create_value_attribute_bad_args(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_name_attribute/2 and create_relationship_type/2 honour an
-%% explicit parent; the /1 wrappers still default to 6 and 8.
+%% explicit parent.
 %%-----------------------------------------------------------------------------
 named_wrappers_take_explicit_parent(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
@@ -704,20 +707,38 @@ named_wrappers_take_explicit_parent(_Config) ->
 	?assertEqual([?NREF_INST_REL_ATTRS], GrpNode#node.parents).
 
 %%-----------------------------------------------------------------------------
-%% Back-compat: the original wrappers still default to 6 / 7 / 8.
+%% Without an explicit parent: names under Instance Name Attributes (12),
+%% literals under the Instance Literals group, relationships under
+%% Instance Relationships (16).
 %%-----------------------------------------------------------------------------
-default_wrappers_preserve_parents(_Config) ->
+default_parents(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
-	{ok, N6} = graphdb_attr:create_name_attribute("Plain"),
-	{ok, N7} = graphdb_attr:create_literal_attribute("Mass", kilogram),
-	{ok, N8} = graphdb_attr:create_relationship_type("Assoc"),
-	{ok, Node6} = graphdb_attr:get_attribute(N6),
-	{ok, Node7} = graphdb_attr:get_attribute(N7),
-	{ok, Node8} = graphdb_attr:get_attribute(N8),
-	?assertEqual([?NREF_NAMES],         Node6#node.parents),
-	?assertEqual([?NREF_LITERALS],      Node7#node.parents),
-	?assertEqual([?NREF_RELATIONSHIPS], Node8#node.parents).
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	{ok, N} = graphdb_attr:create_name_attribute("Plain"),
+	{ok, L} = graphdb_attr:create_literal_attribute("Mass", kilogram),
+	{ok, T} = graphdb_attr:create_relationship_type("Assoc"),
+	{ok, {F, R}} = graphdb_attr:create_relationship_attribute_pair(
+		"Owns", "OwnedBy", instance),
+	lists:foreach(fun({Nref, Parent}) ->
+		{ok, Node} = graphdb_attr:get_attribute(Nref),
+		?assertEqual({Nref, [Parent]}, {Nref, Node#node.parents})
+	end, [{N, ?NREF_INST_NAME_ATTRS}, {L, IL}, {T, ?NREF_INST_REL_ATTRS},
+		{F, ?NREF_INST_REL_ATTRS}, {R, ?NREF_INST_REL_ATTRS}]).
+
+%%-----------------------------------------------------------------------------
+%% A restart after the flip finds the same Instance Literals group; it does
+%% not seed another one.
+%%-----------------------------------------------------------------------------
+instance_literals_survives_restart(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	ok = gen_server:stop(graphdb_attr),
+	{ok, _} = graphdb_attr:start_link(),
+	{ok, L} = graphdb_attr:create_literal_attribute("Mass", kilogram),
+	{ok, Node} = graphdb_attr:get_attribute(L),
+	?assertEqual([IL], Node#node.parents).
 
 
 %%-----------------------------------------------------------------------------
@@ -791,7 +812,8 @@ list_attributes_includes_bootstrap_and_runtime(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% list_relationship_types returns the four bootstrap buckets
-%% (nrefs 13-16) plus any runtime additions.
+%% (nrefs 13-16) plus any runtime grouping type, at any depth.  Arc
+%% labels are not types.
 %%-----------------------------------------------------------------------------
 list_relationship_types_includes_buckets(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
@@ -801,9 +823,12 @@ list_relationship_types_includes_buckets(_Config) ->
 	?assertEqual([13, 14, 15, 16], Nrefs),
 
 	{ok, NewType} = graphdb_attr:create_relationship_type("Custom"),
+	{ok, Nested} = graphdb_attr:create_relationship_type("Nested", NewType),
+	{ok, {_, _}} = graphdb_attr:create_relationship_attribute_pair(
+		"Owns", "OwnedBy", instance, NewType),
 	{ok, After} = graphdb_attr:list_relationship_types(),
 	AfterNrefs = lists:sort([N#node.nref || N <- After]),
-	?assertEqual([13, 14, 15, 16, NewType], AfterNrefs).
+	?assertEqual([13, 14, 15, 16, NewType, Nested], AfterNrefs).
 
 
 %%=============================================================================
