@@ -83,6 +83,8 @@
 	create_relationship_type_delegates/1,
 	create_relationship_attribute_missing_avps/1,
 	create_attribute_unknown_parent/1,
+	create_attribute_honours_parent/1,
+	create_attribute_blocked_parent/1,
 	create_class_delegates/1,
 	create_instance_delegates/1,
 	add_relationship_delegates/1,
@@ -194,6 +196,8 @@ groups() ->
 			create_relationship_type_delegates,
 			create_relationship_attribute_missing_avps,
 			create_attribute_unknown_parent,
+			create_attribute_honours_parent,
+			create_attribute_blocked_parent,
 			create_class_delegates,
 			create_instance_delegates,
 			add_relationship_delegates
@@ -313,6 +317,8 @@ init_per_testcase(TC, Config) when
 		TC =:= create_relationship_type_delegates;
 		TC =:= create_relationship_attribute_missing_avps;
 		TC =:= create_attribute_unknown_parent;
+		TC =:= create_attribute_honours_parent;
+		TC =:= create_attribute_blocked_parent;
 		TC =:= rebuild_caches_skips_seeds_after_load;
 		TC =:= rebuild_caches_project_ignores_seed_set;
 		TC =:= create_class_delegates;
@@ -676,20 +682,22 @@ category_guard_delete_nonexistent(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_attribute delegates to create_name_attribute for Names subtree.
-%% ParentNref=6 (Names).
+%% ParentNref=12 (Instance Name Attributes).
 %%-----------------------------------------------------------------------------
 create_name_attribute_delegates(_Config) ->
-	{ok, Nref} = graphdb_mgr:create_attribute("TestNameAttr", 6, #{}),
+	{ok, Nref} = graphdb_mgr:create_attribute("TestNameAttr", 12, #{}),
 	?assert(is_integer(Nref)),
 	{ok, Node} = graphdb_mgr:get_node(Nref),
 	?assertEqual(attribute, Node#node.kind).
 
 %%-----------------------------------------------------------------------------
 %% create_attribute delegates to create_literal_attribute for Literals subtree.
-%% ParentNref=7 (Literals), AVPs=#{type => string}.
+%% ParentNref=the Instance Literals group, AVPs=#{type => string}.
 %%-----------------------------------------------------------------------------
 create_literal_attribute_delegates(_Config) ->
-	{ok, Nref} = graphdb_mgr:create_attribute("TestLiteralAttr", 7, #{type => string}),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	{ok, Nref} = graphdb_mgr:create_attribute("TestLiteralAttr", IL,
+		#{type => string}),
 	?assert(is_integer(Nref)),
 	{ok, Node} = graphdb_mgr:get_node(Nref),
 	?assertEqual(attribute, Node#node.kind).
@@ -701,17 +709,17 @@ create_literal_attribute_delegates(_Config) ->
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_delegates(_Config) ->
 	{ok, Nref} = graphdb_mgr:create_attribute(
-		"Has", 8, #{reciprocal_name => "BelongsTo", target_kind => instance}),
+		"Has", 16, #{reciprocal_name => "BelongsTo", target_kind => instance}),
 	?assert(is_integer(Nref)),
 	{ok, Node} = graphdb_mgr:get_node(Nref),
 	?assertEqual(attribute, Node#node.kind).
 
 %%-----------------------------------------------------------------------------
 %% create_attribute delegates to create_relationship_type when no reciprocal
-%% keys are present (bare Relationships parent, no AVPs).
+%% keys are present (Instance Relationships parent, no AVPs).
 %%-----------------------------------------------------------------------------
 create_relationship_type_delegates(_Config) ->
-	{ok, Nref} = graphdb_mgr:create_attribute("MyRelType", 8, #{}),
+	{ok, Nref} = graphdb_mgr:create_attribute("MyRelType", 16, #{}),
 	?assert(is_integer(Nref)),
 	{ok, Node} = graphdb_mgr:get_node(Nref),
 	?assertEqual(attribute, Node#node.kind).
@@ -722,8 +730,8 @@ create_relationship_type_delegates(_Config) ->
 %% the Relationships subtree; one-of-two is the missing_avps error path.
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_missing_avps(_Config) ->
-	?assertMatch({error, _},
-		graphdb_mgr:create_attribute("Has", 8, #{reciprocal_name => "BelongsTo"})).
+	?assertEqual({error, {missing_avps, [reciprocal_name, target_kind]}},
+		graphdb_mgr:create_attribute("Has", 16, #{reciprocal_name => "BelongsTo"})).
 
 %%-----------------------------------------------------------------------------
 %% create_attribute returns {error, {unknown_attribute_parent, _}} for a
@@ -732,6 +740,35 @@ create_relationship_attribute_missing_avps(_Config) ->
 create_attribute_unknown_parent(_Config) ->
 	?assertEqual({error, {unknown_attribute_parent, 99}},
 		graphdb_mgr:create_attribute("Bad", 99, #{})).
+
+%%-----------------------------------------------------------------------------
+%% The new node lands under the parent the caller named, seed group or
+%% runtime attribute, not under the type's default.
+%%-----------------------------------------------------------------------------
+create_attribute_honours_parent(_Config) ->
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	Pair = #{reciprocal_name => "BelongsTo", target_kind => instance},
+	Parents = fun(N) ->
+		{ok, #node{parents = Ps}} = graphdb_mgr:get_node(N), Ps end,
+	{ok, N} = graphdb_mgr:create_attribute("ClsName", 11, #{}),
+	?assertEqual([11], Parents(N)),
+	{ok, L} = graphdb_mgr:create_attribute("Lit", IL, #{type => string}),
+	?assertEqual([IL], Parents(L)),
+	{ok, T} = graphdb_mgr:create_attribute("Type", 16, #{}),
+	?assertEqual([16], Parents(T)),
+	{ok, F} = graphdb_mgr:create_attribute("Has", T, Pair),
+	?assertEqual([T], Parents(F)).
+
+%%-----------------------------------------------------------------------------
+%% A parent whose seed group is closed is refused by the placement gate.
+%%-----------------------------------------------------------------------------
+create_attribute_blocked_parent(_Config) ->
+	?assertEqual({error, {parent_not_allowed, name, 6}},
+		graphdb_mgr:create_attribute("X", 6, #{})),
+	?assertEqual({error, {parent_not_allowed, literal, 7}},
+		graphdb_mgr:create_attribute("X", 7, #{})),
+	?assertEqual({error, {parent_not_allowed, relationship, 8}},
+		graphdb_mgr:create_attribute("X", 8, #{})).
 
 %%-----------------------------------------------------------------------------
 %% create_class delegates to graphdb_class; the new node is readable.
