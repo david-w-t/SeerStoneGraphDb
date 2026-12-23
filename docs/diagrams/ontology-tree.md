@@ -1,6 +1,6 @@
 # Ontology Tree — Bootstrap + Runtime Init Seeds
 
-**Status:** current as of 2026-12-23 (Piece B — `Instance Literals` group added; `lang_code` and `lang_human`, missing until now, drawn).
+**Status:** current as of 2026-12-23 (Piece C — `source_kind` and `reciprocal_attribute` added, `target_kind` removed).
 
 This diagram is the **organisational shape of the environment ontology**
 immediately after `application:start(database)` finishes. It captures:
@@ -78,13 +78,14 @@ graph LR
 
   NLC["lang_code<br/>(bootstrap label, attribute)"]:::attr
   NLT["literal_type<br/>(runtime, attribute)"]:::attr
-  NTK["target_kind<br/>(runtime, attribute)"]:::attr
   NRA["relationship_avp<br/>(runtime, attribute)"]:::attr
   NAT["attribute_type<br/>(runtime, attribute)"]:::attr
   NIN["instantiable<br/>(runtime, attribute)"]:::attr
   NRE["retired<br/>(runtime, attribute)"]:::attr
   NRP["remote_project<br/>(runtime, attribute)"]:::attr
   NRN["remote_nref<br/>(runtime, attribute)"]:::attr
+  NSK["source_kind<br/>(runtime, attribute)"]:::attr
+  NRC["reciprocal_attribute<br/>(runtime, attribute)"]:::attr
   NBL["base_language<br/>(runtime, attribute)"]:::attr
   NPL["project_language<br/>(runtime, attribute)"]:::attr
   NRCC["child_class_nref<br/>(runtime, attribute)"]:::attr
@@ -174,13 +175,14 @@ graph LR
   N7 ==> NLL
   N7 ==> NRL
   NAL ==> NLT
-  NAL ==> NTK
   NAL ==> NRA
   NAL ==> NAT
   NAL ==> NIN
   NAL ==> NRE
   NAL ==> NRP
   NAL ==> NRN
+  NAL ==> NSK
+  NAL ==> NRC
   NLL ==> NBL
   NLL ==> NPL
   NRL ==> NRCC
@@ -261,9 +263,10 @@ Subtree → arc kind:
 
 Runtime sub-group / attribute / class nrefs sit at 10000+ and are not
 enumerated here (they shift between sessions); the L7 Attribute
-Literals sub-group (8 literals: `literal_type`, `target_kind`,
+Literals sub-group (9 literals: `literal_type`,
 `relationship_avp`, `attribute_type`, `instantiable`, `retired`,
-`remote_project`, `remote_nref`) and Language Literals sub-group are
+`remote_project`, `remote_nref`, `source_kind`,
+`reciprocal_attribute`) and Language Literals sub-group are
 seeded by `graphdb_attr:init/1` and `graphdb_language:init/1`; the
 F4 Rule Literals sub-group (8 literals, including `reciprocal_nref`
 added in B4) plus the `Rule` / `CompositionRule` / `ConnectionRule`

@@ -21,6 +21,10 @@
 %% mirrors graphdb_language.  Rule create/retrieve/validation land in
 %% later tasks.
 %%---------------------------------------------------------------------
+%% Rev B Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% create_connection_rule refuses labels that could not label a
+%% connection between two instances (graphdb_attr:check_connection_labels/4).
+%%---------------------------------------------------------------------
 -module(graphdb_rules).
 -behaviour(gen_server).
 
@@ -406,7 +410,7 @@ init([]) ->
 		NamePatternAttr= ensure_seed("name_pattern",          RuleLitGrp),
 		{AppliesTo, AppliedBy} =
 			ensure_rel_attr_pair("applies_to", "applied_by",
-								 instance, ?NREF_INST_REL_ATTRS),
+								 ?NREF_INST_REL_ATTRS),
 		InstAttr = instantiable_marker_nref(),
 		RuleNref = ensure_meta_class("Rule", ?NREF_CLASSES,
 					   [#{attribute => InstAttr, value => false}]),
@@ -611,10 +615,10 @@ ensure_seed(Name, ParentNref) ->
 			end
 	end.
 
-%% ensure_rel_attr_pair/4 -> {AppliesToNref, AppliedByNref}
+%% ensure_rel_attr_pair/3 -> {AppliesToNref, AppliedByNref}
 %% Find-first on the forward name; otherwise create the reciprocal pair
 %% via the public graphdb_attr API.
-ensure_rel_attr_pair(Name, RecipName, TargetKind, ParentNref) ->
+ensure_rel_attr_pair(Name, RecipName, ParentNref) ->
 	case graphdb_attr:find_attribute_by_name(ParentNref, Name) of
 		{ok, FwdNref} ->
 			{ok, RevNref} = graphdb_attr:find_attribute_by_name(ParentNref,
@@ -622,7 +626,7 @@ ensure_rel_attr_pair(Name, RecipName, TargetKind, ParentNref) ->
 			{FwdNref, RevNref};
 		not_found ->
 			case graphdb_attr:create_relationship_attribute_pair(
-					 Name, RecipName, TargetKind, ParentNref) of
+					 Name, RecipName, ParentNref) of
 				{ok, {FwdNref, RevNref}} -> {FwdNref, RevNref};
 				{error, Reason}          -> throw({error, Reason})
 			end
@@ -690,7 +694,9 @@ validate_composition(ParentClass, ChildClass, Mode, Mult, TemplateNref) ->
 	]).
 
 %% validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
-%%                     TemplateNref) -> ok | {error, atom()}
+%%                     TemplateNref) -> ok | {error, term()}
+%% Firing writes its connections without going through add_relationship, so
+%% the label checks are made here; a rule always connects two instances.
 validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
 					TemplateNref) ->
 	chain([
@@ -700,6 +706,8 @@ validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
 		fun() -> validate_referenced_class(TargetClass) end,
 		fun() -> validate_characterization(Char) end,
 		fun() -> validate_reciprocal(Recip) end,
+		fun() -> graphdb_attr:check_connection_labels(Char, Recip,
+			instance, instance) end,
 		fun() -> validate_template(TemplateNref) end
 	]).
 

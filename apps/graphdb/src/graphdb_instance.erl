@@ -34,6 +34,13 @@
 %% Provides create_instance/4,5,6, add_relationship/5,6,7, get_instance/2,
 %% children/2, compositional_ancestors/2, resolve_value/3.
 %%---------------------------------------------------------------------
+%% Rev B Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% Relationship label pairs: every connection's labels are checked with
+%% graphdb_attr:check_connection_labels/4, in place of the target_kind
+%% check.  add_relationship_in_txn loses its TkAttr argument.
+%% Firing a connection rule runs the same check, since a rule's labels can
+%% be edited after it is created.
+%%---------------------------------------------------------------------
 -module(graphdb_instance).
 -behaviour(gen_server).
 
@@ -101,10 +108,6 @@
 }).
 
 -record(state, {
-	target_kind_avp_nref,			%% integer() -- nref of the seeded `target_kind`
-									%% literal-attribute, cached from graphdb_attr
-									%% at init time and used by add_relationship
-									%% validation.
 	instantiable_nref,				%% integer() -- seeded `instantiable` marker
 	retired_nref,					%% integer() -- seeded `retired` marker
 	remote_reference_class_nref,	%% integer() -- seeded "Remote Reference" class
@@ -130,7 +133,7 @@
 		add_relationship/7,
 		add_class_membership/3,
 		%% Tier-1 in-transaction primitive (write-path seam)
-		add_relationship_in_txn/10,
+		add_relationship_in_txn/9,
 		remove_relationship/4,
 		remove_relationship/5,
 		remove_relationship_in_txn/5,
@@ -475,8 +478,7 @@ init([]) ->
 	%% started before graphdb_instance by graphdb_sup, so this call is
 	%% safe at init time.
 	try
-		{ok, #{target_kind    := TkAttr,
-			   instantiable   := InstAttr,
+		{ok, #{instantiable   := InstAttr,
 			   retired        := RetAttr,
 			   remote_project := RpAttr,
 			   remote_nref    := RnAttr}} = graphdb_attr:seeded_nrefs(),
@@ -485,11 +487,10 @@ init([]) ->
 		%% is a gen_server call resolved outside any transaction.
 		RRClass = ensure_remote_reference_class(),
 		logger:info("graphdb_instance: started "
-			"(target_kind=~p, instantiable=~p, retired=~p, "
+			"(instantiable=~p, retired=~p, "
 			"remote_reference_class=~p, remote_project=~p, remote_nref=~p)",
-			[TkAttr, InstAttr, RetAttr, RRClass, RpAttr, RnAttr]),
-		{ok, #state{target_kind_avp_nref          = TkAttr,
-					instantiable_nref              = InstAttr,
+			[InstAttr, RetAttr, RRClass, RpAttr, RnAttr]),
+		{ok, #state{instantiable_nref              = InstAttr,
 					retired_nref                   = RetAttr,
 					remote_reference_class_nref    = RRClass,
 					remote_project_nref            = RpAttr,
@@ -849,9 +850,33 @@ resolve_rules([{Rule, Deploy, Spec} | Rest], SourceNref, Ctx, Acc) ->
 						conn_outcome_base(SourceNref, Spec, Status)),
 					resolve_rules(Rest, SourceNref, Ctx, Acc1);
 				{connect, List} ->
-					connect_targets(Mode, List, Rule, Deploy, Spec, SourceNref,
-									Rest, Ctx, Acc)
+					case check_rule_labels(List, Rule, Spec) of
+						ok ->
+							connect_targets(Mode, List, Rule, Deploy, Spec,
+											SourceNref, Rest, Ctx, Acc);
+						{error, Reason} when Mode =:= mandatory ->
+							{_Rows, _Auto, Rep} = Acc,
+							{error, Reason, conn_fail(Reason, Rule, Spec, Rep)};
+						{error, Reason} ->
+							Failed = conn_outcome_base(SourceNref, Spec, failed),
+							Acc1 = add_conn_outcome(Acc, Rule, Deploy,
+								Failed#{reason => Reason}),
+							resolve_rules(Rest, SourceNref, Ctx, Acc1)
+					end
 			end
+	end.
+
+%% check_rule_labels(Targets, Rule, Spec) -> ok | {error, Reason}
+%% The rule's labels passed this check when it was created, but its AVPs can
+%% be edited since, and firing writes its rows without add_relationship.
+check_rule_labels([], _Rule, _Spec) ->
+	ok;
+check_rule_labels(_Targets, #node{nref = RuleNref},
+		#{characterization := Char, reciprocal := Recip}) ->
+	case graphdb_attr:check_connection_labels(Char, Recip, instance,
+			instance) of
+		ok              -> ok;
+		{error, Reason} -> {error, {invalid_connection_labels, RuleNref, Reason}}
 	end.
 
 %%-----------------------------------------------------------------------------
@@ -1413,7 +1438,6 @@ do_validate_parent(Project, ParentNref, RetAttr) ->
 %%-----------------------------------------------------------------------------
 do_add_relationship(Home, SourceNref, CharNref, TargetNref, ReciprocalNref,
 		TemplateSpec, AVPSpec, State) ->
-	TkAttr  = State#state.target_kind_avp_nref,
 	RetAttr = State#state.retired_nref,
 	%% Allocate the rel-id pair up-front, OUTSIDE the transaction:
 	%% get_id_pair/next_rel_id_pair is a gen_server call and must never run
@@ -1425,8 +1449,7 @@ do_add_relationship(Home, SourceNref, CharNref, TargetNref, ReciprocalNref,
 	end,
 	case graphdb_mgr:transaction(fun() ->
 			add_relationship_in_txn(Home, IdPair, SourceNref, CharNref,
-				TargetNref, ReciprocalNref, TemplateSpec, AVPSpec, TkAttr,
-				RetAttr)
+				TargetNref, ReciprocalNref, TemplateSpec, AVPSpec, RetAttr)
 		end) of
 		{ok, ok}         -> ok;
 		{error, _} = Err -> Err
@@ -1435,7 +1458,7 @@ do_add_relationship(Home, SourceNref, CharNref, TargetNref, ReciprocalNref,
 
 %%-----------------------------------------------------------------------------
 %% add_relationship_in_txn(Home, IdPair, Source, Char, Target, Reciprocal,
-%%     TemplateSpec, AVPSpec, TkAttr, RetAttr) -> ok
+%%     TemplateSpec, AVPSpec, RetAttr) -> ok
 %%
 %% Tier-1 write-path primitive.  Must run inside an active mnesia transaction;
 %% never opens its own.  Validates endpoints, resolves source/target class and
@@ -1452,9 +1475,9 @@ do_add_relationship(Home, SourceNref, CharNref, TargetNref, ReciprocalNref,
 %% template -> validate scope -> write.
 %%-----------------------------------------------------------------------------
 add_relationship_in_txn(Home, {_Id1, _Id2} = IdPair, SourceNref, CharNref,
-		TargetNref, ReciprocalNref, TemplateSpec, AVPSpec, TkAttr, RetAttr) ->
+		TargetNref, ReciprocalNref, TemplateSpec, AVPSpec, RetAttr) ->
 	ok = validate_arc_endpoints_in_txn(Home, SourceNref, CharNref, TargetNref,
-		ReciprocalNref, TkAttr, RetAttr),
+		ReciprocalNref, RetAttr),
 	{SourceClass, TargetClass} =
 		resolve_arc_classes_in_txn(Home, SourceNref, TargetNref),
 	TemplateNref = resolve_template_in_txn(TemplateSpec, SourceClass),
@@ -1751,17 +1774,18 @@ do_update_both(Home, SourceNref, CharNref, TargetNref, TemplateSpec, Fwd, Rev) -
 
 %%-----------------------------------------------------------------------------
 %% validate_arc_endpoints_in_txn(Home, Source, Char, Target, Reciprocal,
-%%     TkAttr, RetAttr) -> ok  (aborts the enclosing transaction on violation)
+%%     RetAttr) -> ok  (aborts the enclosing transaction on violation)
 %%
 %% In-transaction endpoint validation.  Assumes it runs inside an active mnesia
 %% activity; reads the four nodes with bare mnesia:read and signals every
 %% violation via mnesia:abort/1 (same Reason terms as the prior own-txn form).
 %% Source/Target route through Home; Char/Recip always read from the literal
 %% environment `nodes` table (characterization/reciprocal are always
-%% environment attribute nrefs).
+%% environment attribute nrefs).  The label checks come last:
+%% graphdb_attr:check_connection_labels/4.
 %%-----------------------------------------------------------------------------
 validate_arc_endpoints_in_txn(Home, SourceNref, CharNref, TargetNref,
-		ReciprocalNref, TkAttr, RetAttr) ->
+		ReciprocalNref, RetAttr) ->
 	Source = mnesia:read(graphdb_ns:node_table(Home), SourceNref),
 	Target = mnesia:read(graphdb_ns:node_table(Home), TargetNref),
 	Char   = mnesia:read(nodes, CharNref),
@@ -1775,9 +1799,9 @@ validate_arc_endpoints_in_txn(Home, SourceNref, CharNref, TargetNref,
 			mnesia:abort({characterization_not_found, CharNref});
 		{_, _, _, []} ->
 			mnesia:abort({reciprocal_not_found, ReciprocalNref});
-		{[#node{attribute_value_pairs = SAVPs}],
+		{[#node{kind = SKind, attribute_value_pairs = SAVPs}],
 		 [#node{kind = TKind, attribute_value_pairs = TAVPs}],
-		 [#node{kind = CKind, attribute_value_pairs = CAVPs} = CharNode],
+		 [#node{kind = CKind, attribute_value_pairs = CAVPs}],
 		 [#node{kind = RKind, attribute_value_pairs = RAVPs}]} ->
 			case first_retired([{SourceNref, SAVPs}, {TargetNref, TAVPs},
 								 {CharNref, CAVPs}, {ReciprocalNref, RAVPs}],
@@ -1787,7 +1811,8 @@ validate_arc_endpoints_in_txn(Home, SourceNref, CharNref, TargetNref,
 				none ->
 					case {CKind, RKind} of
 						{attribute, attribute} ->
-							case check_target_kind(CharNode, TKind, TkAttr) of
+							case graphdb_attr:check_connection_labels(CharNref,
+									ReciprocalNref, SKind, TKind) of
 								ok              -> ok;
 								{error, Reason} -> mnesia:abort(Reason)
 							end;
@@ -1809,18 +1834,6 @@ first_retired([{Nref, AVPs} | Rest], RetAttr) ->
 	case is_retired(AVPs, RetAttr) of
 		true  -> {retired, Nref};
 		false -> first_retired(Rest, RetAttr)
-	end.
-
-check_target_kind(#node{attribute_value_pairs = AVPs}, ActualKind, TkAttr) ->
-	case find_avp_value(AVPs, TkAttr) of
-		not_found ->
-			%% No target_kind AVP on the arc-label -- legacy or relationship-
-			%% type bucket node; skip the kind check.
-			ok;
-		{ok, ActualKind} ->
-			ok;
-		{ok, ExpectedKind} ->
-			{error, {target_kind_mismatch, ExpectedKind, ActualKind}}
 	end.
 
 

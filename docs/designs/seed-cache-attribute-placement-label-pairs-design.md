@@ -11,6 +11,10 @@ preserved as tag
 `strict-labels-snapshot-1`; that snapshot's code does **not** drive this
 design or its plan.
 
+Implemented 2026-12-23. `seed-ontology-redesign-decisions.md` records the
+outcome, including where the code departs from this text, and what may change
+later.
+
 ## Goal
 
 Make the seed ontology the authoritative, in-memory source for the decisions

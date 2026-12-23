@@ -40,6 +40,8 @@
 %% Rev D Date: December 2026 Author: (completion of Dallas Noyes's design)
 %% create_attribute/3 creates under the parent it is given; it used the
 %% parent only to choose the type and always filed under the default.
+%% A relationship takes reciprocal_name or nothing; target_kind is gone.
+%% update_node_avps refuses source_kind and reciprocal_attribute.
 %%---------------------------------------------------------------------
 -module(graphdb_mgr).
 -behaviour(gen_server).
@@ -526,14 +528,13 @@ validate_both_avp_updates(Fwd, Rev) ->
 run_mutations(_Home, []) ->
 	{ok, []};
 run_mutations(Home, Mutations) ->
-	%% Phase 2 (outside the transaction): resolve the seeded attr nrefs once,
+	%% Phase 2 (outside the transaction): resolve the seeded attr nref once,
 	%% and allocate one rel-id pair per add_relationship.
-	{ok, #{target_kind := TkAttr, retired := RetAttr}} =
-		graphdb_attr:seeded_nrefs(),
+	{ok, #{retired := RetAttr}} = graphdb_attr:seeded_nrefs(),
 	Prepared = [prepare(Home, M) || M <- Mutations],
 	%% Phase 3: one transaction folding the prepared list in order.
 	graphdb_mgr:transaction(fun() ->
-		[dispatch(Home, P, TkAttr, RetAttr) || P <- Prepared]
+		[dispatch(Home, P, RetAttr) || P <- Prepared]
 	end).
 
 %% Phase 2 per-mutation prep. Allocates one rel-id pair per add_relationship
@@ -578,30 +579,30 @@ alloc_rel_id_pair(Project)     -> graphdb_project:next_rel_id_pair(Project).
 %% transaction/1, no rel-id allocation here (all done in phase 2). Each
 %% tier-1 primitive returns ok or calls mnesia:abort/1.
 dispatch(Home, {add_relationship, IdPair, S, C, T, R, TemplateSpec, AVPSpec},
-		TkAttr, RetAttr) ->
+		RetAttr) ->
 	graphdb_instance:add_relationship_in_txn(Home, IdPair, S, C, T, R,
-		TemplateSpec, AVPSpec, TkAttr, RetAttr);
-dispatch(Home, {retire_node, Nref}, _TkAttr, RetAttr) ->
+		TemplateSpec, AVPSpec, RetAttr);
+dispatch(Home, {retire_node, Nref}, RetAttr) ->
 	set_retired_(Home, Nref, true, RetAttr);
-dispatch(Home, {unretire_node, Nref}, _TkAttr, RetAttr) ->
+dispatch(Home, {unretire_node, Nref}, RetAttr) ->
 	set_retired_(Home, Nref, false, RetAttr);
-dispatch(Home, {update_node_avps, Nref, AVPs}, _TkAttr, RetAttr) ->
+dispatch(Home, {update_node_avps, Nref, AVPs}, RetAttr) ->
 	update_node_avps_in_txn(Home, Nref, AVPs, RetAttr);
-dispatch(Home, {remove_relationship, S, C, T}, _TkAttr, _RetAttr) ->
+dispatch(Home, {remove_relationship, S, C, T}, _RetAttr) ->
 	graphdb_instance:remove_relationship_in_txn(Home, S, C, T, any);
-dispatch(Home, {remove_relationship, S, C, T, Template}, _TkAttr, _RetAttr) ->
+dispatch(Home, {remove_relationship, S, C, T, Template}, _RetAttr) ->
 	graphdb_instance:remove_relationship_in_txn(Home, S, C, T, Template);
-dispatch(Home, {update_relationship, S, C, T, U}, _TkAttr, _RetAttr) ->
+dispatch(Home, {update_relationship, S, C, T, U}, _RetAttr) ->
 	graphdb_instance:update_relationship_avps_in_txn(Home, S, C, T, any, U);
-dispatch(Home, {update_relationship, S, C, T, Template, U}, _TkAttr, _RetAttr) ->
+dispatch(Home, {update_relationship, S, C, T, Template, U}, _RetAttr) ->
 	graphdb_instance:update_relationship_avps_in_txn(Home, S, C, T, Template,
 		U);
-dispatch(Home, {update_relationship_both, S, C, T, {Fwd, Rev}}, _TkAttr,
+dispatch(Home, {update_relationship_both, S, C, T, {Fwd, Rev}},
 		_RetAttr) ->
 	graphdb_instance:update_relationship_both_in_txn(Home, S, C, T, any, Fwd,
 		Rev);
 dispatch(Home, {update_relationship_both, S, C, T, Template, {Fwd, Rev}},
-		_TkAttr, _RetAttr) ->
+		_RetAttr) ->
 	graphdb_instance:update_relationship_both_in_txn(Home, S, C, T, Template,
 		Fwd, Rev).
 
@@ -1052,7 +1053,8 @@ do_update_node_avps(Project, Nref, AVPs, State0) ->
 %% update_node_avps_in_txn(Home, Nref, AVPs, RetAttr) -> ok
 %% Tier-1 primitive. Must run inside an active mnesia transaction. Reads the
 %% node under a write lock; aborts not_found if absent. Aborts use_retire_api
-%% if any update targets the seeded `retired` attribute. Aborts
+%% if any update targets the seeded `retired` attribute, and
+%% {reserved_attribute, A} if any targets a label's recorded facts. Aborts
 %% {unknown_attribute, A} if any UPSERT references a non-attribute node.
 %% Applies the merge and writes the node back. RetAttr is resolved by the
 %% caller OUTSIDE the transaction (load-bearing: no gen_server call in-txn).
@@ -1064,6 +1066,7 @@ update_node_avps_in_txn(Home, Nref, AVPs, RetAttr) ->
 			mnesia:abort(not_found);
 		[Node] ->
 			ok = guard_retired_marker(AVPs, RetAttr),
+			ok = guard_label_facts(AVPs),
 			ok = guard_instance_only(Node#node.attribute_value_pairs, AVPs),
 			ok = guard_attribute_existence(AVPs),
 			New = apply_avp_updates(Node#node.attribute_value_pairs, AVPs),
@@ -1075,6 +1078,17 @@ guard_retired_marker(AVPs, RetAttr) ->
 	case lists:any(fun(#{attribute := A}) -> A =:= RetAttr end, AVPs) of
 		true  -> mnesia:abort(use_retire_api);
 		false -> ok
+	end.
+
+%% Abort if any update (upsert or delete) targets a relationship label's
+%% recorded facts: they are fixed when the pair is created, and the
+%% connection check trusts reciprocal_attribute.  Reads only the seed cache.
+guard_label_facts(AVPs) ->
+	Reserved = [N || Label <- [source_kind, reciprocal_attribute],
+		{ok, N} <- [graphdb_seeds:nref(Label)]],
+	case [A || #{attribute := A} <- AVPs, lists:member(A, Reserved)] of
+		[]         -> ok;
+		[Attr | _] -> mnesia:abort({reserved_attribute, Attr})
 	end.
 
 %% Abort if any UPSERT references a node that is not an existing attribute
@@ -1317,13 +1331,13 @@ rebuild_one(NodesTab, RelTab, Nref) ->
 %%     create_literal_attribute/3 with Type = maps:get(type, AVPs, string)
 %%
 %%   Relationships (8):
-%%     If AVPs contains both reciprocal_name and target_kind:
-%%       create_relationship_attribute_pair/4
+%%     AVPs = #{reciprocal_name => R}:
+%%       create_relationship_attribute_pair/3
 %%         -> {ok, {FwdNref, RevNref}} -- the forward nref is returned
-%%     If AVPs contains neither (relationship-type grouping):
+%%     AVPs = #{} (relationship-type grouping):
 %%       create_relationship_type/2 -> {ok, Nref}
-%%     Otherwise:
-%%       {error, {missing_avps, [reciprocal_name, target_kind]}}
+%%     Any other key:
+%%       {error, {unknown_avps, Keys}}
 %%
 %%   Anything else:
 %%     {error, {unknown_attribute_parent, ParentNref}}
@@ -1347,16 +1361,15 @@ do_create_attribute(Name, ParentNref, AVPs) ->
 	end.
 
 create_relationship(Name, ParentNref, AVPs) ->
-	case {maps:find(reciprocal_name, AVPs), maps:find(target_kind, AVPs)} of
-		{{ok, RecipName}, {ok, TargetKind}} ->
+	case {maps:keys(maps:remove(reciprocal_name, AVPs)), AVPs} of
+		{[], #{reciprocal_name := RecipName}} ->
 			case graphdb_attr:create_relationship_attribute_pair(Name,
-					RecipName, TargetKind, ParentNref) of
+					RecipName, ParentNref) of
 				{ok, {FwdNref, _RevNref}} -> {ok, FwdNref};
 				{error, _} = Err          -> Err
 			end;
-		{error, error} ->
-			%% Neither key present -- treat as relationship-type grouping
+		{[], _} ->
 			graphdb_attr:create_relationship_type(Name, ParentNref);
-		_ ->
-			{error, {missing_avps, [reciprocal_name, target_kind]}}
+		{Unknown, _} ->
+			{error, {unknown_avps, Unknown}}
 	end.

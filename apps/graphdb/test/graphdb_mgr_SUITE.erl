@@ -81,7 +81,7 @@
 	create_literal_attribute_delegates/1,
 	create_relationship_attribute_delegates/1,
 	create_relationship_type_delegates/1,
-	create_relationship_attribute_missing_avps/1,
+	create_attribute_refuses_unknown_relationship_keys/1,
 	create_attribute_unknown_parent/1,
 	create_attribute_honours_parent/1,
 	create_attribute_blocked_parent/1,
@@ -113,6 +113,7 @@
 	mutate_single_retire_and_unretire/1,
 	mutate_mixed_all_succeed/1,
 	mutate_atomic_rollback/1,
+	mutate_label_mismatch_rolls_back/1,
 	mutate_read_your_writes_rollback/1,
 	mutate_malformed_term/1,
 	mutate_permanent_tier_guard/1,
@@ -130,6 +131,7 @@
 	update_node_avps_permanent_tier/1,
 	update_node_avps_atomic_rollback/1,
 	mutate_single_update_node_avps/1,
+	update_node_avps_refuses_label_facts/1,
 	mutate_mixed_add_rel_and_update_avps/1,
 	mutate_update_avps_rollback/1,
 	mutate_update_avps_malformed/1,
@@ -195,7 +197,7 @@ groups() ->
 			create_literal_attribute_delegates,
 			create_relationship_attribute_delegates,
 			create_relationship_type_delegates,
-			create_relationship_attribute_missing_avps,
+			create_attribute_refuses_unknown_relationship_keys,
 			create_attribute_unknown_parent,
 			create_attribute_honours_parent,
 			create_attribute_blocked_parent,
@@ -231,12 +233,14 @@ groups() ->
 			mutate_single_retire_and_unretire,
 			mutate_mixed_all_succeed,
 			mutate_atomic_rollback,
+			mutate_label_mismatch_rolls_back,
 			mutate_read_your_writes_rollback,
 			mutate_malformed_term,
 			mutate_permanent_tier_guard,
 			mutate_add_relationship_explicit_template,
 			mutate_add_relationship_with_avps,
 			mutate_single_update_node_avps,
+			update_node_avps_refuses_label_facts,
 			mutate_mixed_add_rel_and_update_avps,
 			mutate_update_avps_rollback,
 			mutate_update_avps_malformed,
@@ -317,7 +321,7 @@ init_per_testcase(TC, Config) when
 		TC =:= create_literal_attribute_delegates;
 		TC =:= create_relationship_attribute_delegates;
 		TC =:= create_relationship_type_delegates;
-		TC =:= create_relationship_attribute_missing_avps;
+		TC =:= create_attribute_refuses_unknown_relationship_keys;
 		TC =:= create_attribute_unknown_parent;
 		TC =:= create_attribute_honours_parent;
 		TC =:= create_attribute_blocked_parent;
@@ -333,6 +337,8 @@ init_per_testcase(TC, Config) when
 		TC =:= retire_node_not_found;
 		TC =:= get_node_hides_retired;
 		TC =:= mutate_empty_batch;
+		TC =:= update_node_avps_refuses_label_facts;
+		TC =:= mutate_label_mismatch_rolls_back;
 		TC =:= mutate_single_add_relationship;
 		TC =:= mutate_single_retire_and_unretire;
 		TC =:= mutate_mixed_all_succeed;
@@ -707,19 +713,20 @@ create_literal_attribute_delegates(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_attribute delegates to create_relationship_attribute for the
-%% Relationships subtree when reciprocal_name and target_kind are both present.
+%% Relationships subtree when reciprocal_name is present.
 %% Returns {ok, FwdNref} (forward nref of the pair).
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_delegates(_Config) ->
 	{ok, Nref} = graphdb_mgr:create_attribute(
-		"Has", 16, #{reciprocal_name => "BelongsTo", target_kind => instance}),
+		"Has", 16, #{reciprocal_name => "BelongsTo"}),
 	?assert(is_integer(Nref)),
 	{ok, Node} = graphdb_mgr:get_node(Nref),
-	?assertEqual(attribute, Node#node.kind).
+	?assertEqual(attribute, Node#node.kind),
+	?assertMatch({ok, _}, graphdb_seeds:reciprocal(Nref)).
 
 %%-----------------------------------------------------------------------------
 %% create_attribute delegates to create_relationship_type when no reciprocal
-%% keys are present (Instance Relationships parent, no AVPs).
+%% key is present (Instance Relationships parent, no AVPs).
 %%-----------------------------------------------------------------------------
 create_relationship_type_delegates(_Config) ->
 	{ok, Nref} = graphdb_mgr:create_attribute("MyRelType", 16, #{}),
@@ -728,13 +735,17 @@ create_relationship_type_delegates(_Config) ->
 	?assertEqual(attribute, Node#node.kind).
 
 %%-----------------------------------------------------------------------------
-%% create_attribute returns an error when exactly one of reciprocal_name /
-%% target_kind is present (partial AVPs).  Both-or-neither is required for
-%% the Relationships subtree; one-of-two is the missing_avps error path.
+%% A relationship takes reciprocal_name or nothing.  Any other key, such as
+%% the retired target_kind, is refused rather than silently ignored.
 %%-----------------------------------------------------------------------------
-create_relationship_attribute_missing_avps(_Config) ->
-	?assertEqual({error, {missing_avps, [reciprocal_name, target_kind]}},
-		graphdb_mgr:create_attribute("Has", 16, #{reciprocal_name => "BelongsTo"})).
+create_attribute_refuses_unknown_relationship_keys(_Config) ->
+	Before = mnesia:table_info(nodes, size),
+	?assertEqual({error, {unknown_avps, [target_kind]}},
+		graphdb_mgr:create_attribute("Has", 16, #{target_kind => class})),
+	?assertEqual({error, {unknown_avps, [target_kind]}},
+		graphdb_mgr:create_attribute("Has", 16,
+			#{reciprocal_name => "BelongsTo", target_kind => class})),
+	?assertEqual(Before, mnesia:table_info(nodes, size)).
 
 %%-----------------------------------------------------------------------------
 %% create_attribute returns {error, {unknown_attribute_parent, _}} for a
@@ -750,7 +761,7 @@ create_attribute_unknown_parent(_Config) ->
 %%-----------------------------------------------------------------------------
 create_attribute_honours_parent(_Config) ->
 	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
-	Pair = #{reciprocal_name => "BelongsTo", target_kind => instance},
+	Pair = #{reciprocal_name => "BelongsTo"},
 	Parents = fun(N) ->
 		{ok, #node{parents = Ps}} = graphdb_mgr:get_node(N), Ps end,
 	{ok, N} = graphdb_mgr:create_attribute("ClsName", 11, #{}),
@@ -819,7 +830,7 @@ add_relationship_delegates(_Config) ->
 	{ok, InstB, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	%% Create a reciprocal relationship attribute pair (char/reciprocal nrefs)
 	{ok, {CharNref, RecipNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	%% Delegate through mgr
 	?assertEqual(ok,
 		graphdb_mgr:add_relationship(proj(), InstA, CharNref, InstB, RecipNref)),
@@ -1189,8 +1200,7 @@ mutate_single_add_relationship(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MB", ClassNref, root()),
 	{ok, {CharNref, RecipNref}} =
-		graphdb_attr:create_relationship_attribute_pair("MKnows", "MKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MKnows", "MKnownBy"),
 	%% Project instances -- mutate/1 resolves Home = environment (design);
 	%% use the Project-aware mutate/2 twin (SP2 T11).
 	?assertEqual({ok, [ok]},
@@ -1228,9 +1238,9 @@ mutate_mixed_all_succeed(_Config) ->
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MMB", ClassNref, root()),
 	{ok, InstC, _} = graphdb_instance:create_instance(Project, "MMC", ClassNref, root()),
 	{ok, {Ch1, Re1}} =
-		graphdb_attr:create_relationship_attribute_pair("MM1", "MM1r", instance),
+		graphdb_attr:create_relationship_attribute_pair("MM1", "MM1r"),
 	{ok, {Ch2, Re2}} =
-		graphdb_attr:create_relationship_attribute_pair("MM2", "MM2r", instance),
+		graphdb_attr:create_relationship_attribute_pair("MM2", "MM2r"),
 	Batch = [{add_relationship, InstA, Ch1, InstB, Re1},
 			 {add_relationship, InstA, Ch2, InstC, Re2},
 			 {retire_node, InstB}],
@@ -1245,6 +1255,49 @@ mutate_mixed_all_succeed(_Config) ->
 	?assert(lists:any(fun(#{value := true}) -> true; (_) -> false end, BAVPs)).
 
 %%-----------------------------------------------------------------------------
+%% A label's reciprocal and source kinds are fixed when the pair is created;
+%% an edit could forge or break a pair.
+%%-----------------------------------------------------------------------------
+update_node_avps_refuses_label_facts(_Config) ->
+	{ok, #{source_kind := Sk, reciprocal_attribute := Ra}} =
+		graphdb_attr:seeded_nrefs(),
+	{ok, {K, _}} = graphdb_attr:create_relationship_attribute_pair("LF", "LFr"),
+	{ok, Note} = graphdb_attr:create_literal_attribute("note", string),
+	{ok, Before} = graphdb_mgr:get_node(K),
+	Good = #{attribute => Note, value => "x"},
+	lists:foreach(fun({Attr, Update}) ->
+		Refused = {error, {reserved_attribute, Attr}},
+		?assertEqual(Refused, graphdb_mgr:update_node_avps(K, [Good, Update])),
+		?assertEqual(Refused,
+			graphdb_mgr:mutate([{update_node_avps, K, [Good, Update]}])),
+		?assertEqual({ok, Before}, graphdb_mgr:get_node(K))
+	end, [
+		{Ra, #{attribute => Ra, value => K}},
+		{Ra, #{attribute => Ra}},
+		{Sk, #{attribute => Sk, value => [class]}}]),
+	?assertEqual(ok, graphdb_mgr:update_node_avps(K, [Good])).
+
+%%-----------------------------------------------------------------------------
+%% A connection whose labels are not a pair aborts the batch, and the good
+%% connection before it is rolled back too.
+%%-----------------------------------------------------------------------------
+mutate_label_mismatch_rolls_back(_Config) ->
+	Project = proj(),
+	{ok, ClassNref} = graphdb_class:create_class("MLabels", 3),
+	{ok, A, _} = graphdb_instance:create_instance(Project, "MLA", ClassNref, root()),
+	{ok, B, _} = graphdb_instance:create_instance(Project, "MLB", ClassNref, root()),
+	{ok, {K, KR}} =
+		graphdb_attr:create_relationship_attribute_pair("ML1", "ML1r"),
+	{ok, {_L, LR}} =
+		graphdb_attr:create_relationship_attribute_pair("ML2", "ML2r"),
+	Tab = graphdb_ns:rel_table(Project),
+	Before = mnesia:table_info(Tab, size),
+	?assertEqual({error, {reciprocal_mismatch, K, LR}},
+		graphdb_mgr:mutate(Project, [{add_relationship, A, K, B, KR},
+			{add_relationship, A, K, B, LR}])),
+	?assertEqual(Before, mnesia:table_info(Tab, size)).
+
+%%-----------------------------------------------------------------------------
 %% Atomic rollback: a valid add_relationship followed by a retire of a
 %% nonexistent node aborts with {error, not_found}, and the relationship the
 %% first mutation wrote is absent (the whole batch rolled back).
@@ -1255,8 +1308,7 @@ mutate_atomic_rollback(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MRA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MRB", ClassNref, root()),
 	{ok, {CharNref, RecipNref}} =
-		graphdb_attr:create_relationship_attribute_pair("MRKnows", "MRKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MRKnows", "MRKnownBy"),
 	%% A project instance nref can numerically collide with an environment
 	%% nref, but retire_node inside mutate/2 resolves against Project's own
 	%% table -- use a nref clearly outside the project allocator's range.
@@ -1279,8 +1331,7 @@ mutate_read_your_writes_rollback(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MRYWA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MRYWB", ClassNref, root()),
 	{ok, {CharNref, RecipNref}} =
-		graphdb_attr:create_relationship_attribute_pair("MRYWK", "MRYWKr",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MRYWK", "MRYWKr"),
 	Batch = [{retire_node, InstA},
 			 {add_relationship, InstA, CharNref, InstB, RecipNref}],
 	?assertEqual({error, {endpoint_retired, InstA}},
@@ -1301,8 +1352,7 @@ mutate_malformed_term(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MBadA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MBadB", ClassNref, root()),
 	{ok, {CharNref, RecipNref}} =
-		graphdb_attr:create_relationship_attribute_pair("MBadK", "MBadKr",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MBadK", "MBadKr"),
 	Bad = {frobnicate, 1, 2},
 	Batch = [{add_relationship, InstA, CharNref, InstB, RecipNref}, Bad],
 	%% Project instances -- use mutate/2 so a "nothing written" check below
@@ -1364,8 +1414,7 @@ mutate_add_relationship_explicit_template(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(Project, "MTA", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(Project, "MTB", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("MTKnows", "MTKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MTKnows", "MTKnownBy"),
 	?assertEqual({ok, [ok]},
 		graphdb_mgr:mutate(Project,
 			[{add_relationship, A, Char, B, Recip, AltTmpl}])),
@@ -1388,8 +1437,7 @@ mutate_add_relationship_with_avps(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(Project, "MAvA", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(Project, "MAvB", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("MAvKnows", "MAvKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MAvKnows", "MAvKnownBy"),
 	{ok, Source}     = graphdb_attr:create_literal_attribute("msource", string),
 	{ok, Confidence} = graphdb_attr:create_literal_attribute("mconf",   float),
 	FwdOnly = #{attribute => Source,     value => "research-paper"},
@@ -1436,8 +1484,7 @@ mutate_mixed_add_rel_and_update_avps(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MMUAA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MMUAB", ClassNref, root()),
 	{ok, {Ch, Re}} =
-		graphdb_attr:create_relationship_attribute_pair("MMUAk", "MMUAkb",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MMUAk", "MMUAkb"),
 	{ok, Attr} = graphdb_attr:create_literal_attribute("MMUAAttr", string),
 	Batch = [{add_relationship, InstA, Ch, InstB, Re},
 			 {update_node_avps, InstA, [#{attribute => Attr, value => "green"}]}],
@@ -1458,8 +1505,7 @@ mutate_update_avps_rollback(_Config) ->
 	{ok, InstA, _} = graphdb_instance:create_instance(Project, "MUARbA", ClassNref, root()),
 	{ok, InstB, _} = graphdb_instance:create_instance(Project, "MUARbB", ClassNref, root()),
 	{ok, {Ch, Re}} =
-		graphdb_attr:create_relationship_attribute_pair("MUARbk", "MUARbkb",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MUARbk", "MUARbkb"),
 	BadAttr = ?NREF_START + 888888,
 	Batch = [{add_relationship, InstA, Ch, InstB, Re},
 			 {update_node_avps, InstA, [#{attribute => BadAttr, value => 1}]}],
@@ -1691,8 +1737,7 @@ mutate_remove_relationship(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(Project, "MRA", Class, root()),
 	{ok, B, _} = graphdb_instance:create_instance(Project, "MRB", Class, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("MRKnows", "MRKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MRKnows", "MRKnownBy"),
 	ok = graphdb_instance:add_relationship(Project, A, Char, B, Recip),
 	?assertEqual(1, mutate_conn_count(Project, A, Char, B)),
 	?assertEqual({ok, [ok]},
@@ -1707,8 +1752,7 @@ mutate_update_relationship(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(Project, "MUA", Class, root()),
 	{ok, B, _} = graphdb_instance:create_instance(Project, "MUB", Class, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("MUKnows", "MUKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MUKnows", "MUKnownBy"),
 	{ok, Note} = graphdb_attr:create_literal_attribute("munote", string),
 	ok = graphdb_instance:add_relationship(Project, A, Char, B, Recip),
 	?assertEqual({ok, [ok, ok]}, graphdb_mgr:mutate(Project, [
@@ -1724,8 +1768,7 @@ mutate_mixed_rollback(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(Project, "MMA", Class, root()),
 	{ok, B, _} = graphdb_instance:create_instance(Project, "MMB", Class, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("MMKnows", "MMKnownBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("MMKnows", "MMKnownBy"),
 	ok = graphdb_instance:add_relationship(Project, A, Char, B, Recip),
 	%% second mutation removes a non-existent edge -> whole batch rolls back
 	?assertEqual({error, relationship_not_found}, graphdb_mgr:mutate(Project, [
@@ -1844,7 +1887,7 @@ connects_to_attrs() ->
 		undefined ->
 			{ok, {CharNref, RecipNref}} =
 				graphdb_attr:create_relationship_attribute_pair("T11ConnectsTo",
-					"T11ConnectedBy", instance),
+					"T11ConnectedBy"),
 			put(t11_connects_to_attrs, {CharNref, RecipNref}),
 			{CharNref, RecipNref};
 		Pair ->

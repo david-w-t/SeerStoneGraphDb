@@ -29,7 +29,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 | `graphdb_rules`                  | Implemented — rule meta-ontology, applies_to attachment, scope-aware create/retrieve, taxonomy-walking effective-rules read, composition firing engine, propose mode, connection firing, horizontal conflict precedence                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `graphdb_language`               | Implemented — multilingual overlay layer (label resolution, dialect chains, per-language Mnesia overlay tables)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `graphdb_query`                  | Implemented — query language with snapshot-semantics sessions and continuation-based bounded BFS. SP2: `new_session/1` binds a `Project`; bare-nref **entry-point** reads resolve `Home` via `resolve_home/2`, while arc-discovered nrefs during BFS route deterministically via `graphdb_ns:arc_target_namespace/3`. `#q_find_path{}` state is Home-qualified and path edges disclose `home` on a store crossing.                                                                                                                                                                                                                                                                              |
-| Tests                            | 762 passing (611 Common Test + 151 EUnit)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Tests                            | 785 passing (634 Common Test + 151 EUnit)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The kernel is functional under multi-inheritance, multi-class-
 membership, and per-class template semantics.  Multilingual label
@@ -346,22 +346,17 @@ another project's nref. Routing is **home-relative**: every read/write
 carries (explicitly or via context) a `Home :: environment | Project`, and
 that `Home` — not the nref's numeric value — selects the physical table.
 
-| Relationship field               | Resolves to                                                                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `source_nref`                    | `Home` — the store the containing row was read from/written to                                                            |
-| `characterization`, `reciprocal` | Always the environment                                                                                                    |
-| `target_nref`                    | Routed by the arc label's `target_kind` AVP: `category`/`attribute`/`class` → always the environment; `instance` → `Home` |
+| Relationship field               | Resolves to                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `source_nref`                    | `Home` — the store the containing row was read from/written to                                          |
+| `characterization`, `reciprocal` | Always the environment                                                                                  |
+| `target_nref`                    | By the target's node kind: `category`/`attribute`/`class` → always the environment; `instance` → `Home` |
 
-`target_kind :: category | attribute | class | instance` is a literal AVP
-that `graphdb_attr:create_relationship_attribute_pair/4` requires on every
-**runtime-created** relationship-attribute pair. The ten built-in arc
-labels (nrefs 21–30) do **not** carry it — `graphdb_attr:init/1` retro-stamps
-only `attribute_type` on the bootstrap scaffold — so consumers must tolerate
-its absence rather than assume it; `target_namespace/2` currently has no
-production caller for this reason (only its own EUnit suite exercises it).
-Arc-discovered traversal (`graphdb_query`'s bounded BFS) instead routes
-on `#relationship.kind`/`characterization` via
-`graphdb_ns:arc_target_namespace/3`, which needs no `target_kind` lookup.
+Arc-discovered traversal (`graphdb_query`'s bounded BFS) does not know the
+target's kind in advance, so it routes on
+`#relationship.kind`/`characterization` via
+`graphdb_ns:arc_target_namespace/3`. `target_namespace/2`, which takes the
+kind as an argument, has no production caller yet.
 
 This routing table is the code contract of the pure module `graphdb_ns`
 (`namespace_of/2`, `target_namespace/2` — both `Home`-first — plus
@@ -375,7 +370,7 @@ Every `graphdb_attr` creator takes an explicit, validated `ParentNref`
 (`create_name_attribute`, `create_literal_attribute`,
 `create_relationship_type`, `create_relationship_attribute_pair`) are thin
 wrappers over the canonical `create_value_attribute/4` (single node) and
-`create_relationship_attribute_pair/4` (reciprocal pair).
+`create_relationship_attribute_pair/3` (reciprocal pair).
 `graphdb_mgr:create_attribute/3` picks the creator from the subtree its
 parent is in and passes that parent on.
 
@@ -401,6 +396,66 @@ A refused creation returns
 rule lives in code (`graphdb_seeds:placement/1`), never in AVPs. It applies in
 the runtime phase only, because worker `init/1`s seed through the same
 creators; with no seed cache loaded it refuses everything.
+
+### Relationship label pairs
+
+Every relationship label records two facts, as literal AVPs on its node:
+
+| Attribute              | Value              | Meaning                                     |
+| ---------------------- | ------------------ | ------------------------------------------- |
+| `source_kind`          | list of node kinds | What a row carrying this label may start at |
+| `reciprocal_attribute` | nref               | The label that names the reverse direction  |
+
+A label's **target** kinds are its reciprocal's source kinds: the reverse row
+starts where the forward row ends.
+
+**Runtime labels** are created in pairs, under one parent
+(`create_relationship_attribute_pair/2,3`). Their source kind follows from the
+family they sit in: instance under 16, class under 15, attribute under 14. A
+grouping node (`create_relationship_type/1,2`) carries neither fact and cannot
+label a connection.
+
+**Seed labels** take their facts from one table in code,
+`graphdb_seeds:seed_pairs/0`:
+
+| Pair (label → reciprocal)   | Source kinds of first | Source kinds of second |
+| --------------------------- | --------------------- | ---------------------- |
+| 22 Child → 21 Parent        | category              | category, instance     |
+| 24 Child → 23 Parent        | attribute, category   | attribute              |
+| 26 Child → 25 Parent        | class, category       | class, template        |
+| 28 Child → 27 Parent        | instance, category    | instance               |
+| 30 Instance → 29 Class      | class                 | instance               |
+| `applies_to` → `applied_by` | class                 | instance               |
+
+Worker `init/1`s stamp them on the nodes, and `graphdb_seeds:load/0` compares
+the stamps with the table. A difference stops the boot with
+`{seed_label_mismatch, Nref, Attribute, Expected, Actual}`, which usually means
+a data directory from an older version.
+
+**The connection check.** `graphdb_attr:check_connection_labels/4` runs inside
+the transaction of `add_relationship` and `mutate`, when a connection rule is
+created, and again when it fires, because its labels can be edited in between
+(rules connect two instances). In order:
+
+| Refused when                           | Error                                     |
+| -------------------------------------- | ----------------------------------------- |
+| either label is one of 21–31           | `{structural_arc_label, N}`               |
+| the characterization has no reciprocal | `{characterization_not_paired, C}`        |
+| the reciprocal is not its partner      | `{reciprocal_mismatch, C, R}`             |
+| the source node's kind is not allowed  | `{source_kind_mismatch, Allowed, Actual}` |
+| the target node's kind is not allowed  | `{target_kind_mismatch, Allowed, Actual}` |
+
+Allowed kinds come from the table or the family, never from the stamped
+`source_kind`. The partner of a runtime label is read from its
+`reciprocal_attribute`, the only record of it, so `update_node_avps` refuses
+to touch either attribute: `{reserved_attribute, Nref}`.
+
+A rule that fails the check when it fires reports
+`{invalid_connection_labels, RuleNref, Reason}`: a mandatory rule stops the
+instance being created, an auto rule leaves it created but not connected.
+
+Labels under 14 and 15 can be created but cannot yet label a connection: both
+ends of a connection must belong to a class, which only instances do.
 
 ### The `Projects` node (nref 5)
 
@@ -527,8 +582,9 @@ environment node below `?NREF_START` in one `persistent_term` map, plus a
 label to nref index. Its API is `load/0`, `node/1` (nref or label atom),
 `nref/1`, `is_seed/1` (false until loaded), `all/0` and `erase/0`, plus the
 placement lookups `anchor/1` (nearest seed at or above a node),
-`placement/1` and `attribute_type/1`. Reads touch only `persistent_term` (the
-placement lookups also `mnesia:dirty_read/2` runtime nodes), so they are safe
+`placement/1` and `attribute_type/1`, and the label lookups `seed_pairs/0`,
+`family/1`, `source_kinds/1` and `reciprocal/1`. Reads touch only
+`persistent_term` (the placement and label lookups also `mnesia:dirty_read/2` runtime nodes), so they are safe
 inside Mnesia transactions;
 `load/0` makes gen_server calls (workers' `seeded_nrefs/0`) and must never
 run inside one. Labels come from `graphdb_nrefs:scaffold_spec/0`, the
