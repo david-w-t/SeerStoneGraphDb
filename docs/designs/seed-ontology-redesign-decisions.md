@@ -24,7 +24,8 @@ group is closed.
 
 **A connection's labels make sense together.** The two labels are a recorded
 pair, neither is a structural label (21–31), and both end nodes are of a kind
-the labels allow. The same holds for the labels in a connection rule.
+the labels allow. The same holds for a connection rule, both when it is created
+and when it fires.
 
 **Data from another version does not boot quietly.** If stored seeds disagree
 with the code, startup stops and says why.
@@ -151,6 +152,9 @@ catch old data at startup:
 
 - **Rejected:** repairing the data at startup. Each repair is a migration in
   disguise, to be kept and tested for every earlier version.
+- **Consequence:** the workers start before the last two checks run, and may
+  add new seeds and stamps to the old directory first. To go back to the older
+  version, use a copy made before the upgrade.
 
 ## What may change later
 
@@ -184,7 +188,8 @@ catch old data at startup:
 
 - **Now:** labels can be created, with a warning, but cannot label a
   connection. Both ends of a connection must belong to a class, and only
-  instances do, so the attempt ends in `source_has_no_class`.
+  instances do. Through a project the attempt ends in `source_not_found`, because
+  classes are not stored there; in the environment, in `source_has_no_class`.
 - **What would prompt it:** a real need to connect classes or attributes, or
   warnings that turn out to be nothing but mistakes.
 - **What it touches:** to open them, how a connection finds its template, and

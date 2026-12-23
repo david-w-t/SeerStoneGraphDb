@@ -14,10 +14,9 @@
 %%				arcs in the attribute subtree are kind=taxonomy --
 %%				refinement of kind, not part-whole).
 %%
-%%				On first startup, graphdb_attr seeds five runtime
-%%				literal attributes under the `Literals` subtree (nref
-%%				7): `literal_type`, `relationship_avp`,
-%%				`attribute_type`, and `instantiable`.  Subsequent
+%%				On first startup, graphdb_attr seeds its literal
+%%				attributes under `Attribute Literals`, a group below
+%%				Literals (7); seeded_nrefs/0 lists them.  Subsequent
 %%				startups detect the existing seeds by name and cache
 %%				their nrefs in the gen_server state.
 %%

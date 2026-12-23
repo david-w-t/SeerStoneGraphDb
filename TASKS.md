@@ -619,6 +619,14 @@ Open items from the redesign, tabled until something calls for them:
 - a sweep of the remaining direct seed reads and `seeded_nrefs/0` lookups
 - governed seed upgrades, once seeds stop being in flux
 
+Found in review of Piece C, all older than it:
+
+- firing a connection rule still uses a label that has been retired, while
+  `add_relationship` refuses it
+- a rule's target class, mode and multiplicity can be edited without validation
+- `graphdb_rules:ensure_rel_attr_pair/3` finds `applies_to` by name among nodes
+  users can add to; it should prefer the one below `?NREF_START`
+
 **Defect (Important, pre-existing, found during Piece A) — booting the real
 `graphdb` application on an empty data directory — IMPLEMENTED
 (2026-11-13).** The boot returned

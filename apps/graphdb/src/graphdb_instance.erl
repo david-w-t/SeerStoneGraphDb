@@ -38,6 +38,8 @@
 %% Relationship label pairs: every connection's labels are checked with
 %% graphdb_attr:check_connection_labels/4, in place of the target_kind
 %% check.  add_relationship_in_txn loses its TkAttr argument.
+%% Firing a connection rule runs the same check, since a rule's labels can
+%% be edited after it is created.
 %%---------------------------------------------------------------------
 -module(graphdb_instance).
 -behaviour(gen_server).
@@ -848,9 +850,33 @@ resolve_rules([{Rule, Deploy, Spec} | Rest], SourceNref, Ctx, Acc) ->
 						conn_outcome_base(SourceNref, Spec, Status)),
 					resolve_rules(Rest, SourceNref, Ctx, Acc1);
 				{connect, List} ->
-					connect_targets(Mode, List, Rule, Deploy, Spec, SourceNref,
-									Rest, Ctx, Acc)
+					case check_rule_labels(List, Rule, Spec) of
+						ok ->
+							connect_targets(Mode, List, Rule, Deploy, Spec,
+											SourceNref, Rest, Ctx, Acc);
+						{error, Reason} when Mode =:= mandatory ->
+							{_Rows, _Auto, Rep} = Acc,
+							{error, Reason, conn_fail(Reason, Rule, Spec, Rep)};
+						{error, Reason} ->
+							Failed = conn_outcome_base(SourceNref, Spec, failed),
+							Acc1 = add_conn_outcome(Acc, Rule, Deploy,
+								Failed#{reason => Reason}),
+							resolve_rules(Rest, SourceNref, Ctx, Acc1)
+					end
 			end
+	end.
+
+%% check_rule_labels(Targets, Rule, Spec) -> ok | {error, Reason}
+%% The rule's labels passed this check when it was created, but its AVPs can
+%% be edited since, and firing writes its rows without add_relationship.
+check_rule_labels([], _Rule, _Spec) ->
+	ok;
+check_rule_labels(_Targets, #node{nref = RuleNref},
+		#{characterization := Char, reciprocal := Recip}) ->
+	case graphdb_attr:check_connection_labels(Char, Recip, instance,
+			instance) of
+		ok              -> ok;
+		{error, Reason} -> {error, {invalid_connection_labels, RuleNref, Reason}}
 	end.
 
 %%-----------------------------------------------------------------------------

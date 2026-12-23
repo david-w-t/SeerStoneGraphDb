@@ -29,7 +29,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 | `graphdb_rules`                  | Implemented — rule meta-ontology, applies_to attachment, scope-aware create/retrieve, taxonomy-walking effective-rules read, composition firing engine, propose mode, connection firing, horizontal conflict precedence                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `graphdb_language`               | Implemented — multilingual overlay layer (label resolution, dialect chains, per-language Mnesia overlay tables)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `graphdb_query`                  | Implemented — query language with snapshot-semantics sessions and continuation-based bounded BFS. SP2: `new_session/1` binds a `Project`; bare-nref **entry-point** reads resolve `Home` via `resolve_home/2`, while arc-discovered nrefs during BFS route deterministically via `graphdb_ns:arc_target_namespace/3`. `#q_find_path{}` state is Home-qualified and path edges disclose `home` on a store crossing.                                                                                                                                                                                                                                                                              |
-| Tests                            | 783 passing (632 Common Test + 151 EUnit)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Tests                            | 785 passing (634 Common Test + 151 EUnit)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 The kernel is functional under multi-inheritance, multi-class-
 membership, and per-class template semantics.  Multilingual label
@@ -370,7 +370,7 @@ Every `graphdb_attr` creator takes an explicit, validated `ParentNref`
 (`create_name_attribute`, `create_literal_attribute`,
 `create_relationship_type`, `create_relationship_attribute_pair`) are thin
 wrappers over the canonical `create_value_attribute/4` (single node) and
-`create_relationship_attribute_pair/4` (reciprocal pair).
+`create_relationship_attribute_pair/3` (reciprocal pair).
 `graphdb_mgr:create_attribute/3` picks the creator from the subtree its
 parent is in and passes that parent on.
 
@@ -433,8 +433,9 @@ the stamps with the table. A difference stops the boot with
 a data directory from an older version.
 
 **The connection check.** `graphdb_attr:check_connection_labels/4` runs inside
-the transaction of `add_relationship` and `mutate`, and when a connection rule
-is created (rules connect two instances). In order:
+the transaction of `add_relationship` and `mutate`, when a connection rule is
+created, and again when it fires, because its labels can be edited in between
+(rules connect two instances). In order:
 
 | Refused when                           | Error                                     |
 | -------------------------------------- | ----------------------------------------- |
@@ -448,6 +449,10 @@ Allowed kinds come from the table or the family, never from the stamped
 `source_kind`. The partner of a runtime label is read from its
 `reciprocal_attribute`, the only record of it, so `update_node_avps` refuses
 to touch either attribute: `{reserved_attribute, Nref}`.
+
+A rule that fails the check when it fires reports
+`{invalid_connection_labels, RuleNref, Reason}`: a mandatory rule stops the
+instance being created, an auto rule leaves it created but not connected.
 
 Labels under 14 and 15 can be created but cannot yet label a connection: both
 ends of a connection must belong to a class, which only instances do.

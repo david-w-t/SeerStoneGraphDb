@@ -1053,7 +1053,8 @@ do_update_node_avps(Project, Nref, AVPs, State0) ->
 %% update_node_avps_in_txn(Home, Nref, AVPs, RetAttr) -> ok
 %% Tier-1 primitive. Must run inside an active mnesia transaction. Reads the
 %% node under a write lock; aborts not_found if absent. Aborts use_retire_api
-%% if any update targets the seeded `retired` attribute. Aborts
+%% if any update targets the seeded `retired` attribute, and
+%% {reserved_attribute, A} if any targets a label's recorded facts. Aborts
 %% {unknown_attribute, A} if any UPSERT references a non-attribute node.
 %% Applies the merge and writes the node back. RetAttr is resolved by the
 %% caller OUTSIDE the transaction (load-bearing: no gen_server call in-txn).

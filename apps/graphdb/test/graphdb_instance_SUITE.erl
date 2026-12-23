@@ -213,6 +213,8 @@
 	firing_conn_missing_target_fails/1,
 	firing_conn_non_instance_target_fails/1,
 	firing_conn_resolver_avps_stamped/1,
+	firing_conn_mandatory_edited_labels_fail/1,
+	firing_conn_auto_edited_labels_survive/1,
 	%% B5 plumbing
 	b5_create_instance_5_accepts_resolvers/1,
 	b5_default_resolver_single_rule_unchanged/1,
@@ -391,6 +393,8 @@ groups() ->
 			firing_conn_missing_target_fails,
 			firing_conn_non_instance_target_fails,
 			firing_conn_resolver_avps_stamped,
+			firing_conn_mandatory_edited_labels_fail,
+			firing_conn_auto_edited_labels_survive,
 			b5_create_instance_5_accepts_resolvers,
 			b5_default_resolver_single_rule_unchanged,
 			b5_firing_same_level_mode_priority,
@@ -2491,6 +2495,46 @@ firing_conn_descendant_in_root_txn(_Config) ->
 %%=============================================================================
 
 %% auto + committing resolver: target connected post-commit; root survives.
+%% The labels were a pair when the rule was created; an edit since then must
+%% not let firing write labels add_relationship would refuse.
+firing_conn_mandatory_edited_labels_fail(_Config) ->
+	{Src, Rule, R} = edited_rule_fixture(mandatory),
+	NodesTab = graphdb_ns:node_table(proj()),
+	RelsTab = graphdb_ns:rel_table(proj()),
+	Before = {mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)},
+	{error, Reason, Report} =
+		graphdb_instance:create_instance(proj(), "car1", Src, root(), R),
+	?assertEqual({invalid_connection_labels, Rule, {structural_arc_label, 28}},
+		Reason),
+	?assertEqual(failed, maps:get(status, b4_single_outcome(Report))),
+	?assertEqual(Before,
+		{mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)}).
+
+firing_conn_auto_edited_labels_survive(_Config) ->
+	{Src, Rule, R} = edited_rule_fixture(auto),
+	{ok, Root, Report} =
+		graphdb_instance:create_instance(proj(), "car1", Src, root(), R),
+	?assertEqual([], b4_conn_targets(Root, 28)),
+	Outcome = b4_single_outcome(Report),
+	?assertEqual(failed, maps:get(status, Outcome)),
+	?assertEqual({invalid_connection_labels, Rule, {structural_arc_label, 28}},
+		maps:get(reason, Outcome)).
+
+%% A rule whose labels are edited to 28/27 after creation, and a resolver
+%% that connects to a valid target.
+edited_rule_fixture(Mode) ->
+	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
+	{ok, Rule} = graphdb_rules:create_connection_rule(
+		environment, "car-made-by", Src, Char, Recip, Tgt, Mode, {1, 1}),
+	{ok, #{characterization_nref_attr := CharAttr,
+		   reciprocal_nref_attr := RecipAttr}} =
+		graphdb_rules:seeded_nrefs(),
+	ok = graphdb_mgr:update_node_avps(Rule,
+		[#{attribute => CharAttr, value => 28},
+		 #{attribute => RecipAttr, value => 27}]),
+	Target = b4_target_instance("acme", Tgt),
+	{Src, Rule, fun(_Ctx) -> {connect, [Target]} end}.
+
 firing_conn_auto_connected(_Config) ->
 	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
 	{ok, _} = graphdb_rules:create_connection_rule(
