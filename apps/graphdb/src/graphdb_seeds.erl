@@ -13,7 +13,9 @@
 %%				have started; every read function touches only
 %%				persistent_term, so it is safe inside an Mnesia
 %%				transaction.  load/0 makes gen_server calls and must
-%%				never be called inside a transaction.
+%%				never be called inside a transaction.  anchor/1 and
+%%				attribute_type/1 also walk runtime nodes, with
+%%				mnesia:dirty_read/2, and make no gen_server call.
 %%---------------------------------------------------------------------
 %% Revision History
 %%---------------------------------------------------------------------
@@ -25,16 +27,20 @@
 %% term instead of raising function_clause in the caller (graphdb_class
 %% calls node/1 on an unvalidated class argument inside handle_call).
 %%---------------------------------------------------------------------
+%% Rev PA3 Date: 2026-12-23 Author: David W. Thomas
+%% Attribute placement: anchor/1, placement/1 and attribute_type/1.
+%%---------------------------------------------------------------------
 
 -module(graphdb_seeds).
 -include_lib("graphdb/include/graphdb_nrefs.hrl").
 
--revision('Rev PA2').
+-revision('Rev PA3').
 -created('2026-11-13').
 -created_by('David W. Thomas').
 
 -compile({no_auto_import, [node/1]}).
 -export([load/0, node/1, nref/1, is_seed/1, all/0, erase/0]).
+-export([anchor/1, placement/1, attribute_type/1]).
 
 %%---------------------------------------------------------------------
 %% NYI / UEM Macros
@@ -159,3 +165,79 @@ all() ->
 erase() ->
 	_ = persistent_term:erase(?KEY),
 	ok.
+
+
+%%---------------------------------------------------------------------
+%% anchor(Nref) -> {ok, SeedNref} | none
+%%
+%% The nearest seed at or above Nref: Nref itself when it is a seed,
+%% otherwise the first seed met walking up its parents.  Attribute nodes
+%% have a single parent, so only the head of the parents cache is
+%% followed.  none for an unknown nref, a runtime node with no parent, a
+%% parent cycle, a term that is not an nref, or an unloaded cache.
+%%---------------------------------------------------------------------
+-spec anchor(term()) -> {ok, integer()} | none.
+anchor(Nref) when is_integer(Nref) ->
+	anchor(Nref, []);
+anchor(_) ->
+	none.
+
+anchor(Nref, Visited) ->
+	case is_seed(Nref) of
+		true  -> {ok, Nref};
+		false ->
+			case lists:member(Nref, Visited) of
+				true  -> none;
+				false ->
+					case mnesia:dirty_read(nodes, Nref) of
+						[#node{parents = [P | _]}] ->
+							anchor(P, [Nref | Visited]);
+						_ ->
+							none
+					end
+			end
+	end.
+
+
+%%---------------------------------------------------------------------
+%% placement(SeedNref) -> {AttrType, allow | warn} | closed
+%%
+%% The attribute type that may be created at runtime under an anchor
+%% seed.  A whitelist: any seed not named here is closed, so a new seed
+%% group accepts nothing until it is added.
+%%---------------------------------------------------------------------
+-spec placement(integer()) ->
+	{name | literal | relationship, allow | warn} | closed.
+placement(?NREF_CLS_NAME_ATTRS)  -> {name, allow};
+placement(?NREF_INST_NAME_ATTRS) -> {name, allow};
+placement(?NREF_INST_REL_ATTRS)  -> {relationship, allow};
+placement(?NREF_CLS_REL_ATTRS)   -> {relationship, warn};
+placement(?NREF_ATTR_REL_ATTRS)  -> {relationship, warn};
+placement(Nref) ->
+	case nref(instance_literals_group) of
+		{ok, Nref} -> {literal, allow};
+		_          -> closed
+	end.
+
+
+%%---------------------------------------------------------------------
+%% attribute_type(Nref) -> name | literal | relationship | none
+%%
+%% Which attribute subtree Nref belongs to: Names (6), Literals (7) or
+%% Relationships (8).  Decided by position, not by the attribute_type AVP.
+%%---------------------------------------------------------------------
+-spec attribute_type(term()) -> name | literal | relationship | none.
+attribute_type(Nref) ->
+	case anchor(Nref) of
+		{ok, Seed} -> seed_attribute_type(Seed);
+		none       -> none
+	end.
+
+seed_attribute_type(?NREF_NAMES)         -> name;
+seed_attribute_type(?NREF_LITERALS)      -> literal;
+seed_attribute_type(?NREF_RELATIONSHIPS) -> relationship;
+seed_attribute_type(Seed) ->
+	case node(Seed) of
+		{ok, #node{parents = [P | _]}} -> seed_attribute_type(P);
+		_                              -> none
+	end.

@@ -17,6 +17,14 @@
 -include_lib("stdlib/include/assert.hrl").
 -include_lib("graphdb/include/graphdb_nrefs.hrl").
 
+-record(node, {
+	nref,
+	kind,
+	parents = [],
+	classes = [],
+	attribute_value_pairs
+}).
+
 -export([
 	all/0,
 	groups/0,
@@ -39,6 +47,12 @@
 	load_skips_absent_workers/1,
 	lookups_run_inside_a_transaction/1,
 	load_rejects_worker_started_after_flip/1,
+	anchor_of_a_seed_is_itself/1,
+	anchor_walks_runtime_parents/1,
+	anchor_none/1,
+	anchor_survives_a_parent_cycle/1,
+	placement_table/1,
+	attribute_type_by_subtree/1,
 	app_start_loads_seed_cache/1,
 	app_restart_on_fresh_dir_reloads_seed_cache/1
 ]).
@@ -47,7 +61,7 @@ suite() ->
 	[{timetrap, {seconds, 60}}].
 
 all() ->
-	[{group, cache}, {group, app_boot}].
+	[{group, cache}, {group, placement}, {group, app_boot}].
 
 groups() ->
 	[
@@ -63,6 +77,14 @@ groups() ->
 			load_skips_absent_workers,
 			lookups_run_inside_a_transaction,
 			load_rejects_worker_started_after_flip
+		]},
+		{placement, [], [
+			anchor_of_a_seed_is_itself,
+			anchor_walks_runtime_parents,
+			anchor_none,
+			anchor_survives_a_parent_cycle,
+			placement_table,
+			attribute_type_by_subtree
 		]},
 		{app_boot, [], [
 			app_start_loads_seed_cache,
@@ -295,6 +317,63 @@ lookups_run_inside_a_transaction(_Config) ->
 	ok = graphdb_seeds:load(),
 	?assertEqual({atomic, true},
 		mnesia:transaction(fun() -> graphdb_seeds:is_seed(?NREF_ROOT) end)).
+
+%%-----------------------------------------------------------------------------
+%% Placement lookups (attribute-placement Piece B)
+%%-----------------------------------------------------------------------------
+anchor_of_a_seed_is_itself(_Config) ->
+	ok = graphdb_seeds:load(),
+	?assertEqual({ok, 16}, graphdb_seeds:anchor(16)),
+	?assertEqual({ok, 28}, graphdb_seeds:anchor(28)).
+
+anchor_walks_runtime_parents(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, A} = graphdb_attr:create_relationship_type("AnchorA", 16),
+	{ok, B} = graphdb_attr:create_relationship_type("AnchorB", A),
+	{ok, C} = graphdb_attr:create_relationship_type("AnchorC", B),
+	?assertEqual({ok, 16}, graphdb_seeds:anchor(C)),
+	?assertEqual({atomic, {ok, 16}},
+		mnesia:transaction(fun() -> graphdb_seeds:anchor(C) end)).
+
+anchor_none(_Config) ->
+	ok = graphdb_seeds:load(),
+	?assertEqual(none, graphdb_seeds:anchor(99999999)),
+	?assertEqual(none, graphdb_seeds:anchor("x")),
+	ok = graphdb_seeds:erase(),
+	?assertEqual(none, graphdb_seeds:anchor(16)).
+
+anchor_survives_a_parent_cycle(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, A} = graphdb_attr:create_relationship_type("CycleA", 16),
+	[Row] = mnesia:dirty_read(nodes, A),
+	ok = mnesia:dirty_write(nodes, Row#node{parents = [A]}),
+	try ?assertEqual(none, graphdb_seeds:anchor(A))
+	after ok = mnesia:dirty_write(nodes, Row)
+	end.
+
+placement_table(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	Open = #{11 => {name, allow}, 12 => {name, allow},
+		IL => {literal, allow}, 16 => {relationship, allow},
+		15 => {relationship, warn}, 14 => {relationship, warn}},
+	%% Every other seed is closed, including ones added later.
+	lists:foreach(fun(#node{nref = N}) ->
+		?assertEqual({N, maps:get(N, Open, closed)},
+			{N, graphdb_seeds:placement(N)})
+	end, graphdb_seeds:all()).
+
+attribute_type_by_subtree(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, A} = graphdb_attr:create_relationship_type("TypeA", 16),
+	?assertEqual(relationship, graphdb_seeds:attribute_type(A)),
+	?assertEqual(name, graphdb_seeds:attribute_type(6)),
+	?assertEqual(name, graphdb_seeds:attribute_type(17)),
+	?assertEqual(literal, graphdb_seeds:attribute_type(7)),
+	?assertEqual(relationship, graphdb_seeds:attribute_type(28)),
+	?assertEqual(none, graphdb_seeds:attribute_type(2)),
+	?assertEqual(none, graphdb_seeds:attribute_type(?NREF_ENGLISH)),
+	?assertEqual(none, graphdb_seeds:attribute_type(99999999)).
 
 load_rejects_worker_started_after_flip(_Config) ->
 	{ok, _} = graphdb_rules:start_link(),
