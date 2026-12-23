@@ -602,9 +602,22 @@ under 16, or under 14 or 15 with a warning. Anything else returns
 now creates under the parent it is given; it used to file everything under the
 default. Design: the spec above ("Piece B").
 
-Piece C (relationship label pairs) remains. It removes `target_kind`, so it
-must also switch `graphdb_attr:list_relationship_types/0` to tell labels from
-types by `reciprocal_attribute`.
+**Piece C — relationship label pairs — IMPLEMENTED (2026-12-23).** Every
+relationship label records what it may start from (`source_kind`) and its
+reverse label (`reciprocal_attribute`). `graphdb_attr:check_connection_labels/4`
+checks both on every connection and connection rule, and refuses the scaffold
+labels 21–31. `target_kind` is removed. A data directory from before this stops
+the boot with `seed_label_mismatch`. Decisions, and what may change later:
+`docs/designs/seed-ontology-redesign-decisions.md`.
+
+Open items from the redesign, tabled until something calls for them:
+
+- which database holds each label family (nref-16 labels in projects only)
+- languages, including `lang_code` sitting directly under 7
+- whether Instance Literals are limited to classes and instances
+- the fate of families 14 and 15, whose labels cannot connect anything yet
+- a sweep of the remaining direct seed reads and `seeded_nrefs/0` lookups
+- governed seed upgrades, once seeds stop being in flux
 
 **Defect (Important, pre-existing, found during Piece A) — booting the real
 `graphdb` application on an empty data directory — IMPLEMENTED
