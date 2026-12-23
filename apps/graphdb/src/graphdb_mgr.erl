@@ -41,6 +41,7 @@
 %% create_attribute/3 creates under the parent it is given; it used the
 %% parent only to choose the type and always filed under the default.
 %% A relationship takes reciprocal_name or nothing; target_kind is gone.
+%% update_node_avps refuses source_kind and reciprocal_attribute.
 %%---------------------------------------------------------------------
 -module(graphdb_mgr).
 -behaviour(gen_server).
@@ -1064,6 +1065,7 @@ update_node_avps_in_txn(Home, Nref, AVPs, RetAttr) ->
 			mnesia:abort(not_found);
 		[Node] ->
 			ok = guard_retired_marker(AVPs, RetAttr),
+			ok = guard_label_facts(AVPs),
 			ok = guard_instance_only(Node#node.attribute_value_pairs, AVPs),
 			ok = guard_attribute_existence(AVPs),
 			New = apply_avp_updates(Node#node.attribute_value_pairs, AVPs),
@@ -1075,6 +1077,17 @@ guard_retired_marker(AVPs, RetAttr) ->
 	case lists:any(fun(#{attribute := A}) -> A =:= RetAttr end, AVPs) of
 		true  -> mnesia:abort(use_retire_api);
 		false -> ok
+	end.
+
+%% Abort if any update (upsert or delete) targets a relationship label's
+%% recorded facts: they are fixed when the pair is created, and the
+%% connection check trusts reciprocal_attribute.  Reads only the seed cache.
+guard_label_facts(AVPs) ->
+	Reserved = [N || Label <- [source_kind, reciprocal_attribute],
+		{ok, N} <- [graphdb_seeds:nref(Label)]],
+	case [A || #{attribute := A} <- AVPs, lists:member(A, Reserved)] of
+		[]         -> ok;
+		[Attr | _] -> mnesia:abort({reserved_attribute, Attr})
 	end.
 
 %% Abort if any UPSERT references a node that is not an existing attribute

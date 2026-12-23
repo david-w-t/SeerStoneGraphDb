@@ -131,6 +131,7 @@
 	update_node_avps_permanent_tier/1,
 	update_node_avps_atomic_rollback/1,
 	mutate_single_update_node_avps/1,
+	update_node_avps_refuses_label_facts/1,
 	mutate_mixed_add_rel_and_update_avps/1,
 	mutate_update_avps_rollback/1,
 	mutate_update_avps_malformed/1,
@@ -239,6 +240,7 @@ groups() ->
 			mutate_add_relationship_explicit_template,
 			mutate_add_relationship_with_avps,
 			mutate_single_update_node_avps,
+			update_node_avps_refuses_label_facts,
 			mutate_mixed_add_rel_and_update_avps,
 			mutate_update_avps_rollback,
 			mutate_update_avps_malformed,
@@ -335,6 +337,7 @@ init_per_testcase(TC, Config) when
 		TC =:= retire_node_not_found;
 		TC =:= get_node_hides_retired;
 		TC =:= mutate_empty_batch;
+		TC =:= update_node_avps_refuses_label_facts;
 		TC =:= mutate_label_mismatch_rolls_back;
 		TC =:= mutate_single_add_relationship;
 		TC =:= mutate_single_retire_and_unretire;
@@ -1250,6 +1253,29 @@ mutate_mixed_all_succeed(_Config) ->
 	[#node{attribute_value_pairs = BAVPs}] =
 		mnesia:dirty_read(graphdb_ns:node_table(Project), InstB),
 	?assert(lists:any(fun(#{value := true}) -> true; (_) -> false end, BAVPs)).
+
+%%-----------------------------------------------------------------------------
+%% A label's reciprocal and source kinds are fixed when the pair is created;
+%% an edit could forge or break a pair.
+%%-----------------------------------------------------------------------------
+update_node_avps_refuses_label_facts(_Config) ->
+	{ok, #{source_kind := Sk, reciprocal_attribute := Ra}} =
+		graphdb_attr:seeded_nrefs(),
+	{ok, {K, _}} = graphdb_attr:create_relationship_attribute_pair("LF", "LFr"),
+	{ok, Note} = graphdb_attr:create_literal_attribute("note", string),
+	{ok, Before} = graphdb_mgr:get_node(K),
+	Good = #{attribute => Note, value => "x"},
+	lists:foreach(fun({Attr, Update}) ->
+		Refused = {error, {reserved_attribute, Attr}},
+		?assertEqual(Refused, graphdb_mgr:update_node_avps(K, [Good, Update])),
+		?assertEqual(Refused,
+			graphdb_mgr:mutate([{update_node_avps, K, [Good, Update]}])),
+		?assertEqual({ok, Before}, graphdb_mgr:get_node(K))
+	end, [
+		{Ra, #{attribute => Ra, value => K}},
+		{Ra, #{attribute => Ra}},
+		{Sk, #{attribute => Sk, value => [class]}}]),
+	?assertEqual(ok, graphdb_mgr:update_node_avps(K, [Good])).
 
 %%-----------------------------------------------------------------------------
 %% A connection whose labels are not a pair aborts the batch, and the good
