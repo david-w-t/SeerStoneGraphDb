@@ -894,7 +894,8 @@ Architectural shape:
   owning class's outgoing `applies_to` arcs. `effective_rules_for_class/2`
   additionally walks the class's taxonomy ancestors:
   a nearest-first, deployment-bearing gather of every rule attached to the
-  class and its superclasses, grouped by attaching class. It resolves
+  class and its superclasses, grouped by attaching class. It leaves out
+  retired rules, so they neither fire nor shadow another rule. It resolves
   nothing — additive-vs-shadow is the firing engine's job (conflict
   precedence; see below).
 - **Composition firing.** `graphdb_instance:create_instance/3` calls

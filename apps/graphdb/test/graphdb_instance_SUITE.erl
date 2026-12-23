@@ -219,6 +219,7 @@
 	firing_conn_auto_retired_label_survives/1,
 	firing_conn_mandatory_retired_target_fails/1,
 	firing_conn_auto_retired_target_survives/1,
+	firing_retired_rules_do_not_fire/1,
 	%% B5 plumbing
 	b5_create_instance_5_accepts_resolvers/1,
 	b5_default_resolver_single_rule_unchanged/1,
@@ -403,6 +404,7 @@ groups() ->
 			firing_conn_auto_retired_label_survives,
 			firing_conn_mandatory_retired_target_fails,
 			firing_conn_auto_retired_target_survives,
+			firing_retired_rules_do_not_fire,
 			b5_create_instance_5_accepts_resolvers,
 			b5_default_resolver_single_rule_unchanged,
 			b5_firing_same_level_mode_priority,
@@ -2607,6 +2609,21 @@ firing_conn_auto_retired_target_survives(_Config) ->
 	?assertEqual([{endpoint_retired, Retired}],
 		[R || #{outcomes := Os} <- Report,
 			#{status := failed, reason := R} <- Os]).
+
+%% Creating an instance consults no retired rule of either kind: no child, no
+%% connection, nothing in the report.
+firing_retired_rules_do_not_fire(_Config) ->
+	{Src, ConnRule, Char, _Recip, R} = labelled_rule_fixture(mandatory),
+	{ok, Bolt} = graphdb_class:create_class("Bolt", 3),
+	{ok, CompRule} = graphdb_rules:create_composition_rule(
+		environment, "car-bolt", Src, Bolt, mandatory, {1, 1}),
+	ok = graphdb_mgr:retire_node(ConnRule),
+	ok = graphdb_mgr:retire_node(CompRule),
+	{ok, Root, Report} =
+		graphdb_instance:create_instance(proj(), "car1", Src, root(), R),
+	?assertEqual([], Report),
+	?assertEqual({ok, []}, graphdb_instance:children(proj(), Root)),
+	?assertEqual([], b4_conn_targets(Root, Char)).
 
 %% A valid rule, its two labels, and a resolver that connects to a valid
 %% target.

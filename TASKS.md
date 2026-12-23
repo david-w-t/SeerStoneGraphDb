@@ -219,11 +219,11 @@ realized) and is where the reserved `delete_node` eventually lands.
 
 Follow-ups this design adds:
 
-- **Retired rules must not fire.** A retired `graphdb_rules` rule node is
-  still reached through existing structure, so retiring it does not stop it
-  firing. Exclude retired rule nodes at the firing read chokepoint
-  (`effective_rules_for_class` / `effective_connection_rules`). Deferred
-  from slice A to keep that slice scoped to the retire mechanism.
+- **Retired rules must not fire — IMPLEMENTED (2026-12-23).**
+  `effective_rules_for_class/2`, `effective_connection_rules/2` and
+  `plan_composition_firing/2,3` leave retired rules out, before conflicts are
+  resolved, so a retired rule neither fires nor shadows another. `get_rule/2`,
+  `rules_for_class/2` and `list_rules/1` still return them.
 - **Unify permanent-tier immutability.** `delete_node`'s category-only
   guard (`category_nodes_are_immutable`) is too narrow — categories are not
   the only permanent nodes. When the real `delete_node` lands, its guard
@@ -626,6 +626,8 @@ Found in review of Piece C, all older than it:
   with `{invalid_connection_labels, RuleNref, {endpoint_retired, Label}}`.
   A retired target instance had the same gap and is now refused with
   `{endpoint_retired, Target}`
+- a connection rule can still be created with a label that is already retired;
+  it is refused only when it fires
 - a rule's target class, mode and multiplicity can be edited without validation
 - `graphdb_rules:ensure_rel_attr_pair/3` finds `applies_to` by name among nodes
   users can add to; it should prefer the one below `?NREF_START`

@@ -410,8 +410,9 @@ are tracked in `TASKS.md`.
 - `effective_rules_for_class/2` (F4 B1) — taxonomy-walking read:
   every rule attached to a class **and its taxonomy ancestors**, grouped by
   attaching class nearest-first, each paired with its `applies_to`-arc
-  deployment (`mode`/`multiplicity`/`template`). Resolves nothing; the B2+
-  firing engines consume it.
+  deployment (`mode`/`multiplicity`/`template`). Leaves out retired rules
+  (`rules_for_class/2`, `get_rule/2` and `list_rules/1` still return them).
+  Resolves nothing; the B2+ firing engines consume it.
 - `effective_connection_rules/2` (F4 B4) — the connection-filtered companion:
   the effective rules of a class restricted to the ConnectionRule meta-class,
   each paired with its deployment and a content spec
