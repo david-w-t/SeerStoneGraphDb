@@ -592,7 +592,19 @@ loads like production and asserts at teardown that no seed row changed;
 `graphdb_seeds_SUITE` adds the first tests that boot the real application,
 which exposed the empty-data-dir boot defect below (now fixed).
 Design: the spec above ("Piece A", "Freezing seeds", "Test harness").
-Pieces B (attribute placement) and C (relationship label pairs) remain.
+
+**Piece B — attribute placement — IMPLEMENTED (2026-12-23).** Runtime
+attributes may be created only under a whitelist of seed groups: names under
+11 or 12, literals under the new `Instance Literals` group, relationships
+under 16, or under 14 or 15 with a warning. Anything else returns
+`{error, {parent_not_allowed, AttrType, ParentNref}}`. Defaults moved from
+6 / 7 / 8 to 12 / `Instance Literals` / 16. `graphdb_mgr:create_attribute/3`
+now creates under the parent it is given; it used to file everything under the
+default. Design: the spec above ("Piece B").
+
+Piece C (relationship label pairs) remains. It removes `target_kind`, so it
+must also switch `graphdb_attr:list_relationship_types/0` to tell labels from
+types by `reciprocal_attribute`.
 
 **Defect (Important, pre-existing, found during Piece A) — booting the real
 `graphdb` application on an empty data directory — IMPLEMENTED
