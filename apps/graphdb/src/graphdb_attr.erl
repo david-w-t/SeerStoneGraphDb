@@ -46,6 +46,14 @@
 %% {permanent_node_immutable, Nref} rather than rewrite a cached seed;
 %% retro_stamp_attribute_types/0 returns that error without crashing.
 %%---------------------------------------------------------------------
+%% Rev C Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% Attribute placement: seeds the Instance Literals group under
+%% Literals (7).  Default parents are now 12 for names, Instance
+%% Literals for literals and 16 for relationships.
+%% list_relationship_types/0 returns runtime types at any depth.  In the
+%% runtime phase every creator is gated by the parent's seed group and
+%% answers {parent_not_allowed, AttrType, ParentNref} outside it.
+%%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
 
@@ -107,6 +115,7 @@
 
 -record(state, {
 	attribute_literals_group_nref,	%% integer() -- Attribute Literals sub-group
+	instance_literals_group_nref,	%% integer() -- Instance Literals sub-group
 	literal_type_nref,				%% integer() -- seeded literal attribute
 	target_kind_nref,				%% integer() -- seeded literal attribute
 	relationship_avp_nref,			%% integer() -- seeded literal attribute
@@ -187,28 +196,35 @@ start_link() ->
 %% name | literal | relationship.  TypeArgs is interpreted per AttrType:
 %% [] for name and relationship; [LiteralType] for literal (the literal
 %% value-type atom, stamped under the seeded `literal_type` attribute).
-%% ParentNref must name an existing kind=attribute node.
+%% ParentNref must name an existing kind=attribute node, or be the atom
+%% `default` for the type's default parent: Instance Name Attributes (12)
+%% for name, the seeded Instance Literals group for literal, Instance
+%% Relationships (16) for relationship.
+%%
+%% In the runtime phase the parent must also sit in a seed group that
+%% accepts AttrType, otherwise {error, {parent_not_allowed, AttrType,
+%% ParentNref}}.  This holds for every creator below.
 %%-----------------------------------------------------------------------------
 create_value_attribute(Name, AttrType, TypeArgs, ParentNref) ->
 	gen_server:call(?MODULE,
 		{create_value_attribute, Name, AttrType, TypeArgs, ParentNref}).
 
 %%-----------------------------------------------------------------------------
-%% create_name_attribute(Name)            -> default parent ?NREF_NAMES (6)
+%% create_name_attribute(Name)            -> default parent 12
 %% create_name_attribute(Name, ParentNref)
 %%-----------------------------------------------------------------------------
 create_name_attribute(Name) ->
-	create_value_attribute(Name, name, [], ?NREF_NAMES).
+	create_value_attribute(Name, name, [], default).
 
 create_name_attribute(Name, ParentNref) ->
 	create_value_attribute(Name, name, [], ParentNref).
 
 %%-----------------------------------------------------------------------------
-%% create_literal_attribute(Name, Type)             -> default ?NREF_LITERALS (7)
+%% create_literal_attribute(Name, Type)             -> default Instance Literals
 %% create_literal_attribute(Name, Type, ParentNref)
 %%-----------------------------------------------------------------------------
 create_literal_attribute(Name, Type) ->
-	create_value_attribute(Name, literal, [Type], ?NREF_LITERALS).
+	create_value_attribute(Name, literal, [Type], default).
 
 create_literal_attribute(Name, Type, ParentNref) ->
 	create_value_attribute(Name, literal, [Type], ParentNref).
@@ -219,12 +235,11 @@ create_literal_attribute(Name, Type, ParentNref) ->
 %%     {ok, {Nref, ReciprocalNref}} | {error, term()}
 %%
 %% Creates a reciprocal pair of arc label attribute nodes under the
-%% `Relationships` subtree (nref 8).  Delegates to /4 with the
-%% default parent.
+%% default parent, Instance Relationships (nref 16).
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_pair(Name, ReciprocalName, TargetKind) ->
 	create_relationship_attribute_pair(Name, ReciprocalName, TargetKind,
-		?NREF_RELATIONSHIPS).
+		default).
 
 %%-----------------------------------------------------------------------------
 %% create_relationship_attribute_pair(Name, ReciprocalName, TargetKind,
@@ -233,8 +248,7 @@ create_relationship_attribute_pair(Name, ReciprocalName, TargetKind) ->
 %%
 %% As /3 but files both arc-label nodes under ParentNref.  ParentNref
 %% must name an existing kind=attribute node (validated server-side);
-%% typically one of the Relationships sub-buckets (13-16) or the
-%% Relationships root (8).
+%% typically Instance Relationships (16) or a runtime type below it.
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_pair(Name, ReciprocalName, TargetKind, ParentNref) ->
 	case valid_target_kind(TargetKind) of
@@ -248,11 +262,11 @@ create_relationship_attribute_pair(Name, ReciprocalName, TargetKind, ParentNref)
 
 
 %%-----------------------------------------------------------------------------
-%% create_relationship_type(Name)            -> default ?NREF_RELATIONSHIPS (8)
+%% create_relationship_type(Name)            -> default parent 16
 %% create_relationship_type(Name, ParentNref) -- grouping/bucket node
 %%-----------------------------------------------------------------------------
 create_relationship_type(Name) ->
-	create_value_attribute(Name, relationship, [], ?NREF_RELATIONSHIPS).
+	create_value_attribute(Name, relationship, [], default).
 
 create_relationship_type(Name, ParentNref) ->
 	create_value_attribute(Name, relationship, [], ParentNref).
@@ -283,9 +297,9 @@ list_attributes() ->
 %%-----------------------------------------------------------------------------
 %% list_relationship_types() -> {ok, [#node{}]} | {error, term()}
 %%
-%% Returns every attribute node whose taxonomic parent is the
-%% `Relationships` subtree (nref 8).  Includes the four bootstrap
-%% buckets (nrefs 13-16) as well as any runtime additions.
+%% Returns the four bootstrap buckets (nrefs 13-16) plus every runtime
+%% grouping node made by create_relationship_type/1,2, at any depth.
+%% Arc labels (reciprocal pairs) are not types and are left out.
 %%-----------------------------------------------------------------------------
 list_relationship_types() ->
 	gen_server:call(?MODULE, list_relationship_types).
@@ -307,14 +321,15 @@ attribute_type_of(Nref) ->
 
 %%-----------------------------------------------------------------------------
 %% seeded_nrefs() -> {ok, #{attribute_literals_group => integer(),
+%%                          instance_literals_group  => integer(),
 %%                          literal_type             => integer(),
 %%                          target_kind              => integer(),
 %%                          relationship_avp         => integer(),
 %%                          attribute_type           => integer(),
 %%                          instantiable             => integer()}}
 %%
-%% Returns the nrefs of the Attribute Literals sub-group and the five
-%% seeded runtime literal attributes.  Primarily intended for other
+%% Returns the nrefs of the Attribute Literals and Instance Literals
+%% sub-groups and the seeded runtime literal attributes.  Primarily intended for other
 %% graphdb workers and integration tests.
 %%-----------------------------------------------------------------------------
 seeded_nrefs() ->
@@ -351,6 +366,8 @@ init([]) ->
 		AttrLitNref = ensure_seed("Attribute Literals", ?NREF_LITERALS),
 		State = #state{
 			attribute_literals_group_nref = AttrLitNref,
+			instance_literals_group_nref  =
+				ensure_seed("Instance Literals", ?NREF_LITERALS),
 			literal_type_nref     = ensure_seed("literal_type", AttrLitNref),
 			target_kind_nref      = ensure_seed("target_kind", AttrLitNref),
 			relationship_avp_nref = ensure_seed("relationship_avp", AttrLitNref),
@@ -364,10 +381,11 @@ init([]) ->
 		ok = retro_stamp_bootstrap_attribute_types(
 			State#state.attribute_type_nref),
 		logger:info("graphdb_attr: started (attribute_literals_group=~p, "
-			"literal_type=~p, target_kind=~p, relationship_avp=~p, "
+			"instance_literals_group=~p, literal_type=~p, target_kind=~p, relationship_avp=~p, "
 			"attribute_type=~p, instantiable=~p, retired=~p, "
 			"remote_project=~p, remote_nref=~p)",
-			[AttrLitNref, State#state.literal_type_nref,
+			[AttrLitNref, State#state.instance_literals_group_nref,
+			 State#state.literal_type_nref,
 			 State#state.target_kind_nref, State#state.relationship_avp_nref,
 			 State#state.attribute_type_nref, State#state.instantiable_nref,
 			 State#state.retired_nref, State#state.remote_project_nref,
@@ -383,9 +401,10 @@ init([]) ->
 %%-----------------------------------------------------------------------------
 %% handle_call/3 -- Creators
 %%-----------------------------------------------------------------------------
-handle_call({create_value_attribute, Name, AttrType, TypeArgs, ParentNref},
+handle_call({create_value_attribute, Name, AttrType, TypeArgs, Parent},
 		_From, State) ->
-	Reply = case validate_parent(ParentNref) of
+	ParentNref = resolve_parent(AttrType, Parent, State),
+	Reply = case check_value_attribute(Name, AttrType, TypeArgs, ParentNref) of
 		ok ->
 			do_create_value_attribute(Name, AttrType, TypeArgs, ParentNref,
 				State);
@@ -395,9 +414,11 @@ handle_call({create_value_attribute, Name, AttrType, TypeArgs, ParentNref},
 	{reply, Reply, State};
 
 handle_call({create_relationship_attribute_pair, Name, ReciprocalName,
-		TargetKind, ParentNref},
+		TargetKind, Parent},
 		_From, #state{target_kind_nref = TkAttr} = State) ->
-	Reply = case validate_parent(ParentNref) of
+	ParentNref = resolve_parent(relationship, Parent, State),
+	Reply = case check_parent(relationship, ParentNref,
+			[Name, ReciprocalName]) of
 		ok ->
 			Extra = [#{attribute => TkAttr, value => TargetKind},
 					 attr_type_avp(relationship, State)],
@@ -418,7 +439,7 @@ handle_call(list_attributes, _From, State) ->
 	{reply, do_list_attributes(), State};
 
 handle_call(list_relationship_types, _From, State) ->
-	{reply, do_list_children(?NREF_RELATIONSHIPS), State};
+	{reply, do_list_relationship_types(State), State};
 
 handle_call({attribute_type_of, Nref}, _From,
 		#state{attribute_type_nref = AtAttr} = State) ->
@@ -427,6 +448,7 @@ handle_call({attribute_type_of, Nref}, _From,
 handle_call(seeded_nrefs, _From, State) ->
 	Reply = {ok, #{
 		attribute_literals_group => State#state.attribute_literals_group_nref,
+		instance_literals_group  => State#state.instance_literals_group_nref,
 		literal_type     => State#state.literal_type_nref,
 		target_kind      => State#state.target_kind_nref,
 		relationship_avp => State#state.relationship_avp_nref,
@@ -589,9 +611,8 @@ do_create_attribute(Name, ParentNref, ExtraAVPs) ->
 %%
 %% Builds the attribute_type AVP (and, for literals, the literal_type
 %% AVP) from gen_server state, then writes one attribute node + taxonomy
-%% arc pair via do_create_attribute/3.  Clause heads enforce the
-%% TypeArgs contract: [] for name|relationship, [LiteralType] for
-%% literal.  Malformed args / unknown types are rejected without a write.
+%% arc pair via do_create_attribute/3.  The request has already passed
+%% check_value_attribute/4.
 %%-----------------------------------------------------------------------------
 do_create_value_attribute(Name, name, [], ParentNref, State) ->
 	Extra = [attr_type_avp(name, State)],
@@ -603,12 +624,32 @@ do_create_value_attribute(Name, literal, [LiteralType], ParentNref,
 		#state{literal_type_nref = LtAttr} = State) ->
 	Extra = [#{attribute => LtAttr, value => LiteralType},
 			 attr_type_avp(literal, State)],
-	do_create_attribute(Name, ParentNref, Extra);
-do_create_value_attribute(_Name, AttrType, TypeArgs, _ParentNref, _State)
+	do_create_attribute(Name, ParentNref, Extra).
+
+
+%%-----------------------------------------------------------------------------
+%% check_value_attribute(Name, AttrType, TypeArgs, ParentNref) ->
+%%     ok | {error, term()}
+%%
+%% Everything that can refuse a single-node creation, run before any nref
+%% or relationship id is allocated: the request shape first, then the
+%% parent.
+%%-----------------------------------------------------------------------------
+check_value_attribute(Name, AttrType, TypeArgs, ParentNref) ->
+	case check_type_args(AttrType, TypeArgs) of
+		ok               -> check_parent(AttrType, ParentNref, [Name]);
+		{error, _} = Err -> Err
+	end.
+
+%% TypeArgs is [] for name | relationship and [LiteralType] for literal.
+check_type_args(name, [])         -> ok;
+check_type_args(relationship, []) -> ok;
+check_type_args(literal, [_])     -> ok;
+check_type_args(AttrType, TypeArgs)
 		when AttrType =:= name; AttrType =:= literal;
 			 AttrType =:= relationship ->
 	{error, {bad_type_args, AttrType, TypeArgs}};
-do_create_value_attribute(_Name, AttrType, _TypeArgs, _ParentNref, _State) ->
+check_type_args(AttrType, _TypeArgs) ->
 	{error, {bad_attribute_type, AttrType}}.
 
 
@@ -679,19 +720,97 @@ do_create_relationship_attribute_pair(FwdName, RevName, ExtraAVPs, ParentNref) -
 
 
 %%-----------------------------------------------------------------------------
-%% validate_parent(ParentNref) -> ok | {error, term()}
+%% resolve_parent(AttrType, Parent, State) -> ParentNref
 %%
-%% Confirms ParentNref names an existing kind=attribute node.  Run
-%% inside the gen_server before any write so a bad parent consumes no
-%% nref or relationship id.  Subtree membership is intentionally NOT
-%% checked -- any attribute-kind parent is accepted, keeping the
-%% creator decoupled from the scaffold's exact shape.
+%% Turns the atom `default` into the default parent for AttrType; any other
+%% term passes through for validation.  Resolved from gen_server state, not
+%% the seed cache, so it also works in the permanent phase.
 %%-----------------------------------------------------------------------------
+resolve_parent(name, default, _State) ->
+	?NREF_INST_NAME_ATTRS;
+resolve_parent(literal, default, State) ->
+	State#state.instance_literals_group_nref;
+resolve_parent(relationship, default, _State) ->
+	?NREF_INST_REL_ATTRS;
+resolve_parent(_AttrType, Parent, _State) ->
+	Parent.
+
+
+%%-----------------------------------------------------------------------------
+%% check_parent(AttrType, ParentNref, Names) -> ok | {error, term()}
+%%
+%% ParentNref must be an existing attribute node and, in the runtime
+%% phase, sit in a seed group that accepts AttrType.  Names are the
+%% attributes about to be created, for the warning.
+%%-----------------------------------------------------------------------------
+check_parent(AttrType, ParentNref, Names) ->
+	case validate_parent(ParentNref) of
+		ok               -> check_placement(AttrType, ParentNref, Names);
+		{error, _} = Err -> Err
+	end.
+
+%% validate_parent(ParentNref) -> ok | {error, term()}
+%% Confirms ParentNref names an existing kind=attribute node.  A seed is
+%% read from the seed cache, any other node from Mnesia.
 validate_parent(ParentNref) ->
-	case mnesia:dirty_read(nodes, ParentNref) of
-		[#node{kind = attribute}] -> ok;
-		[#node{kind = K}]         -> {error, {parent_not_attribute, K}};
-		[]                        -> {error, {parent_not_found, ParentNref}}
+	case parent_node(ParentNref) of
+		{ok, #node{kind = attribute}} -> ok;
+		{ok, #node{kind = K}}         -> {error, {parent_not_attribute, K}};
+		not_found -> {error, {parent_not_found, ParentNref}}
+	end.
+
+%% The integer guard matters: graphdb_seeds:node/1 also accepts a label.
+parent_node(Nref) when is_integer(Nref) ->
+	case graphdb_seeds:node(Nref) of
+		{ok, _} = Found -> Found;
+		not_seed ->
+			case mnesia:dirty_read(nodes, Nref) of
+				[Node] -> {ok, Node};
+				[]     -> not_found
+			end
+	end;
+parent_node(_) ->
+	not_found.
+
+
+%%-----------------------------------------------------------------------------
+%% check_placement(AttrType, ParentNref, Names) -> ok | {error, term()}
+%%
+%% The placement gate: the nearest seed at or above ParentNref decides
+%% whether an AttrType attribute may be created there
+%% (graphdb_seeds:placement/1).  Families 14 and 15 are allowed with a
+%% warning, to show whether anyone needs them.
+%%
+%% Runtime phase only: worker init/1s seed through these same creators in
+%% the permanent phase.  In the runtime phase an unloaded seed cache gives
+%% no anchor, so the gate refuses rather than lets through.
+%%-----------------------------------------------------------------------------
+check_placement(AttrType, ParentNref, Names) ->
+	case graphdb_nref:phase() of
+		permanent -> ok;
+		runtime   -> check_runtime_placement(AttrType, ParentNref, Names)
+	end.
+
+check_runtime_placement(AttrType, ParentNref, Names) ->
+	case anchor_placement(ParentNref) of
+		{_Anchor, {AttrType, allow}} ->
+			ok;
+		{Anchor, {AttrType, warn}} ->
+			logger:warning("graphdb_attr: relationship attribute ~p created "
+				"under ~p, in family ~p; runtime relationship labels normally "
+				"belong under Instance Relationships (16)",
+				[Names, ParentNref, Anchor],
+				#{attribute_placement => #{names => Names,
+					parent => ParentNref, family => Anchor}}),
+			ok;
+		_ ->
+			{error, {parent_not_allowed, AttrType, ParentNref}}
+	end.
+
+anchor_placement(Nref) ->
+	case graphdb_seeds:anchor(Nref) of
+		{ok, Anchor} -> {Anchor, graphdb_seeds:placement(Anchor)};
+		none         -> none
 	end.
 
 
@@ -719,13 +838,30 @@ do_list_attributes() ->
 
 
 %%-----------------------------------------------------------------------------
-%% do_list_children(ParentNref) -> {ok, [#node{}]} | {error, term()}
+%% do_list_relationship_types(State) -> {ok, [#node{}]} | {error, term()}
+%%
+%% A runtime relationship attribute is an arc label when it carries a
+%% target_kind AVP and a grouping type when it does not.  Piece C (label
+%% pairs) removes target_kind; the test then becomes reciprocal_attribute.
 %%-----------------------------------------------------------------------------
-do_list_children(ParentNref) ->
-	F = fun() ->
-		downward_children_by_arc(ParentNref, ?ARC_ATTR_CHILD, taxonomy)
-	end,
-	graphdb_mgr:transaction(F).
+do_list_relationship_types(#state{attribute_type_nref = AtAttr,
+		target_kind_nref = TkAttr}) ->
+	case do_list_attributes() of
+		{ok, Nodes} ->
+			{ok, [N || N <- Nodes, is_relationship_type(N, AtAttr, TkAttr)]};
+		{error, _} = Err ->
+			Err
+	end.
+
+is_relationship_type(#node{nref = Nref}, _AtAttr, _TkAttr)
+		when Nref =:= ?NREF_CAT_REL_ATTRS; Nref =:= ?NREF_ATTR_REL_ATTRS;
+			 Nref =:= ?NREF_CLS_REL_ATTRS; Nref =:= ?NREF_INST_REL_ATTRS ->
+	true;
+is_relationship_type(#node{nref = Nref, attribute_value_pairs = AVPs},
+		AtAttr, TkAttr) ->
+	not graphdb_seeds:is_seed(Nref)
+		andalso find_attribute_type_value(AtAttr, AVPs) =:= {ok, relationship}
+		andalso find_attribute_type_value(TkAttr, AVPs) =:= not_found.
 
 
 %%-----------------------------------------------------------------------------

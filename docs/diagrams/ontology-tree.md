@@ -1,6 +1,6 @@
 # Ontology Tree — Bootstrap + Runtime Init Seeds
 
-**Status:** current as of 2026-06-29 (SP1 Task 4 — "Remote Reference" proxy class + `remote_project`/`remote_nref` literal attributes added).
+**Status:** current as of 2026-12-23 (Piece B — `Instance Literals` group added; `lang_code` and `lang_human`, missing until now, drawn).
 
 This diagram is the **organisational shape of the environment ontology**
 immediately after `application:start(database)` finishes. It captures:
@@ -9,8 +9,9 @@ immediately after `application:start(database)` finishes. It captures:
   plus the seeded English instance at nref 10000).
 - Runtime sub-group nodes seeded by `graphdb_attr:init/1`,
   `graphdb_language:init/1`, and `graphdb_rules:init/1` (the L7
-  Attribute Literals, Language Literals, and Rule Literals sub-groups,
-  plus their child literal-attribute nodes).
+  Attribute Literals, Instance Literals, Language Literals, and Rule
+  Literals sub-groups, plus their child literal-attribute nodes).
+  Instance Literals starts empty: it is where runtime literals go.
 - The F4 Phase A rule meta-ontology seeded by `graphdb_rules:init/1`:
   the `Rule` (abstract) / `CompositionRule` / `ConnectionRule`
   meta-classes under Classes (nref 3), and the `applies_to` /
@@ -71,9 +72,11 @@ graph LR
 
   %% --- Literals sub-tree (L7 sub-groups) ---
   NAL["Attribute Literals<br/>(runtime, sub-group)"]:::group
+  NIL["Instance Literals<br/>(runtime, sub-group)"]:::group
   NLL["Language Literals<br/>(runtime, sub-group)"]:::group
   NRL["Rule Literals<br/>(runtime, sub-group)"]:::group
 
+  NLC["lang_code<br/>(bootstrap label, attribute)"]:::attr
   NLT["literal_type<br/>(runtime, attribute)"]:::attr
   NTK["target_kind<br/>(runtime, attribute)"]:::attr
   NRA["relationship_avp<br/>(runtime, attribute)"]:::attr
@@ -114,6 +117,7 @@ graph LR
   NRAB["applied_by (rule arc)<br/>(runtime, attribute)"]:::attr
 
   %% --- Classes sub-tree (F4 Phase A rule meta-ontology + SP1 proxy contract) ---
+  NLH["Human Language (lang_human)<br/>(bootstrap label, class)"]:::cls
   NRULE["Rule (abstract)<br/>(runtime, class)"]:::cls
   NCMPR["CompositionRule<br/>(runtime, class)"]:::cls
   NCONR["ConnectionRule<br/>(runtime, class)"]:::cls
@@ -164,7 +168,9 @@ graph LR
   N12 ==> N20
 
   %% --- Taxonomy: Literals + L7 sub-groups ---
+  N7 ==> NLC
   N7 ==> NAL
+  N7 ==> NIL
   N7 ==> NLL
   N7 ==> NRL
   NAL ==> NLT
@@ -206,6 +212,7 @@ graph LR
   N16 ==> NRAB
 
   %% --- Taxonomy: Classes — F4 Phase A rule meta-ontology + SP1 proxy ---
+  N3 ==> NLH
   N3 ==> NRULE
   NRULE ==> NCMPR
   NRULE ==> NCONR

@@ -572,37 +572,39 @@ q2_rejects_non_attribute_nref(_Config) ->
 %% N/Parent/Children (all attribute nrefs, always environment-resident)
 %% through resolve_home/2, so a project-bound session whose project had
 %% minted enough instances to collide numerically with a low bootstrap
-%% nref (here, 8 = "Relationships") silently dropped that nref's label
-%% instead of erroring -- resolve_home/2 found a project instance at key
-%% 8, read it as kind=instance, and NAME_ATTR_INSTANCE (20) doesn't match
-%% the environment's real Relationships node, so resolve_label missed.
+%% nref (16 = "Instance Relationships" in this test) silently dropped
+%% that nref's label instead of erroring -- resolve_home/2 found a project instance at key
+%% 16, read it as kind=instance, and NAME_ATTR_INSTANCE (20) doesn't match
+%% the environment's real node 16, so resolve_label missed.
 %%
-%% Mint 9 project nrefs (a compositional root plus 8 filler instances) so
-%% the project's own allocator has assigned nref 8 to one of them -- a
-%% genuine key collision with the environment's bootstrap "Relationships"
-%% attribute (also nref 8). Then describe a relationship-type attribute
-%% whose parent is nref 8 under a project-bound session and confirm BOTH
-%% the described attribute's own label AND its parent's (nref 8's) label
-%% are present -- pre-fix, nref 8's label was silently missing.
+%% Mint 17 project nrefs (a compositional root plus 16 filler instances) so
+%% the project's own allocator has assigned nref 16 to one of them -- a
+%% genuine key collision with the environment's bootstrap "Instance
+%% Relationships" attribute (also nref 16). Then describe a
+%% relationship-type attribute whose parent is nref 16 under a project-bound session and confirm BOTH
+%% the described attribute's own label AND its parent's (nref 16's) label
+%% are present -- pre-fix, nref 16's label was silently missing.
 q2_label_not_dropped_under_project_session(_Config) ->
     Project = proj(),
     Class = widget_class(),
     Root = root_instance(Project),
-    lists:foreach(fun(I) ->
-        {ok, _, _} = graphdb_instance:create_instance(Project,
-            "Filler" ++ integer_to_list(I), Class, Root)
-    end, lists:seq(1, 8)),
+    Fillers = [begin
+        {ok, N, _} = graphdb_instance:create_instance(Project,
+            "Filler" ++ integer_to_list(I), Class, Root),
+        N
+    end || I <- lists:seq(1, 16)],
+    ?assert(lists:member(?NREF_INST_REL_ATTRS, Fillers)),
     {ok, RelType} = graphdb_attr:create_relationship_type("QRelType"),
     Session = graphdb_query:new_session(Project),
     {ok, R, _Session1} = graphdb_query:execute_query(
         #q_describe{nref = RelType, labels = default}, Session),
-    ?assertEqual(?NREF_RELATIONSHIPS, maps:get(parent, R)),
+    ?assertEqual(?NREF_INST_REL_ATTRS, maps:get(parent, R)),
     Labels = maps:get(labels, R),
     ?assert(maps:is_key(RelType, Labels)),
-    %% This is the assertion that failed before the fix: nref 8's label
-    %% ("Relationships") was silently absent from Labels.
-    ?assert(maps:is_key(?NREF_RELATIONSHIPS, Labels)),
-    ?assertEqual("Relationships", maps:get(?NREF_RELATIONSHIPS, Labels)).
+    %% This is the assertion that failed before the fix: nref 16's
+    %% label ("Instance Relationships") was silently absent from Labels.
+    ?assert(maps:is_key(?NREF_INST_REL_ATTRS, Labels)),
+    ?assertEqual("Instance Relationships", maps:get(?NREF_INST_REL_ATTRS, Labels)).
 
 %%---------------------------------------------------------------------
 %% describe_class
@@ -984,9 +986,10 @@ resume_rejects_bad_session_project(_Config) ->
 %% does.  Before the fix the third case returned {ok, no_path}.
 %%---------------------------------------------------------------------
 t1_env_only_path_identical_across_sessions(_Config) ->
-    %% Both attributes are created under bootstrap nref 6 ("Names"), and
-    %% graphdb_attr writes the taxonomy pair 6 -24-> New / New -23-> 6.
-    %% So the only [taxonomy] route from A1 to A2 runs through 6.
+    %% Both attributes are created under bootstrap nref 12 ("Instance
+    %% Name Attributes"), and graphdb_attr writes the taxonomy pair
+    %% 12 -24-> New / New -23-> 12.  So the only [taxonomy] route from
+    %% A1 to A2 runs through 12.
     {ok, A1} = graphdb_attr:create_name_attribute("T1Alpha"),
     {ok, A2} = graphdb_attr:create_name_attribute("T1Beta"),
     Q = #q_find_path{from = A1, to = A2, max_depth = 4,
@@ -995,28 +998,28 @@ t1_env_only_path_identical_across_sessions(_Config) ->
     {ok, EnvPath, _} =
         graphdb_query:execute_query(Q, graphdb_query:new_session()),
 
-    %% (b) a project holding a single node -- nref 6 is NOT shadowed.
+    %% (b) a project holding a single node -- nref 12 is NOT shadowed.
     {ok, SmallP} = graphdb_project:register_project("T1 small"),
     {ok, Small}  = graphdb_project:open(SmallP),
     _ = root_instance(Small),
     {ok, SmallPath, _} =
         graphdb_query:execute_query(Q, graphdb_query:new_session(Small)),
 
-    %% (c) a project holding >= 6 nodes -- nref 6 IS shadowed.  Project
+    %% (c) a project holding >= 12 nodes -- nref 12 IS shadowed.  Project
     %% allocators start at 1, so this is the steady state of any real
     %% project, not a contrived setup.
     {ok, BigP} = graphdb_project:register_project("T1 shadowing"),
     {ok, Big}  = graphdb_project:open(BigP),
-    Seeded = [root_instance(Big) || _ <- lists:seq(1, 6)],
-    ?assert(lists:member(?NREF_NAMES, Seeded)),
+    Seeded = [root_instance(Big) || _ <- lists:seq(1, 12)],
+    ?assert(lists:member(?NREF_INST_NAME_ATTRS, Seeded)),
     {ok, BigPath, _} =
         graphdb_query:execute_query(Q, graphdb_query:new_session(Big)),
 
     ?assertEqual(EnvPath, SmallPath),
     ?assertEqual(EnvPath, BigPath),
     ?assertMatch([#{from := A1, via := ?ARC_ATTR_PARENT,
-                    to := ?NREF_NAMES, kind := taxonomy},
-                  #{from := ?NREF_NAMES, via := ?ARC_ATTR_CHILD,
+                    to := ?NREF_INST_NAME_ATTRS, kind := taxonomy},
+                  #{from := ?NREF_INST_NAME_ATTRS, via := ?ARC_ATTR_CHILD,
                     to := A2, kind := taxonomy}], EnvPath),
     %% An environment-only path crosses no store, so no edge discloses
     %% a Home (see Task 3).
@@ -1024,26 +1027,26 @@ t1_env_only_path_identical_across_sessions(_Config) ->
 
 %%---------------------------------------------------------------------
 %% T2 -- false `found` via the bare-nref target comparison.  With
-%% to = 6 under a shadowing project, resolve_home/2 resolves the
-%% ENDPOINT to the project's instance 6 (documented, intentional).  A
-%% walk through the environment's attribute 6 must therefore NOT count
-%% as having found it.  Pre-fix, `case T of To` compared 6 =:= 6 and
+%% to = 12 under a shadowing project, resolve_home/2 resolves the
+%% ENDPOINT to the project's instance 12 (documented, intentional).  A
+%% walk through the environment's attribute 12 must therefore NOT count
+%% as having found it.  Pre-fix, `case T of To` compared 12 =:= 12 and
 %% returned a one-edge path -- a fabricated result.
 %%
 %% max_depth = 2 makes the post-fix outcome deterministic: level 1
-%% expands A1 to {6}, level 2 expands 6's children, none of which is
-%% the project's instance 6, and the budget runs out with a non-empty
+%% expands A1 to {12}, level 2 expands 12's neighbours, none of which is
+%% the project's instance 12, and the budget runs out with a non-empty
 %% frontier -> partial.
 %%---------------------------------------------------------------------
 t2_shadowed_target_is_not_falsely_found(_Config) ->
     {ok, A1} = graphdb_attr:create_name_attribute("T2Alpha"),
     {ok, P}  = graphdb_project:register_project("T2 shadowing"),
     {ok, Project} = graphdb_project:open(P),
-    Seeded = [root_instance(Project) || _ <- lists:seq(1, 6)],
-    ?assert(lists:member(?NREF_NAMES, Seeded)),
+    Seeded = [root_instance(Project) || _ <- lists:seq(1, 12)],
+    ?assert(lists:member(?NREF_INST_NAME_ATTRS, Seeded)),
     Session = graphdb_query:new_session(Project),
     Reply = graphdb_query:execute_query(
-        #q_find_path{from = A1, to = ?NREF_NAMES, max_depth = 2,
+        #q_find_path{from = A1, to = ?NREF_INST_NAME_ATTRS, max_depth = 2,
                      arc_kinds = [taxonomy]}, Session),
     %% The invariant: no path is fabricated.
     ?assertNotMatch({ok, [_ | _], _}, Reply),
@@ -1228,11 +1231,12 @@ m2_sibling_instances_meet_through_their_class(_Config) ->
 
 %%---------------------------------------------------------------------
 %% M3 -- the characterization filter is load-bearing.  Project instance
-%% 6 is an instance of Cls, so the project's relationship table holds a
-%% row with source_nref = 6 (its own arc 29 to Cls).  Expanding the
-%% ENVIRONMENT's node 6 (Names) must not pick that row up: it belongs to
+%% 12 is an instance of Cls, so the project's relationship table holds a
+%% row with source_nref = 12 (its own arc 29 to Cls).  Expanding the
+%% ENVIRONMENT's node 12 (Instance Name Attributes) must not pick that
+%% row up: it belongs to
 %% the instance, not to the attribute.  Unfiltered, BFS would report
-%% A1 -23-> 6 -29-> Cls, a path that does not exist.
+%% A1 -23-> 12 -29-> Cls, a path that does not exist.
 %%---------------------------------------------------------------------
 m3_shadowing_instance_rows_do_not_leak(_Config) ->
     {ok, A1} = graphdb_attr:create_name_attribute("M3Alpha"),
@@ -1240,10 +1244,10 @@ m3_shadowing_instance_rows_do_not_leak(_Config) ->
     {ok, P} = graphdb_project:register_project("M3 shadowing"),
     {ok, Project} = graphdb_project:open(P),
     Root = root_instance(Project),
-    _ = [root_instance(Project) || _ <- lists:seq(1, 4)],
-    {ok, Six, _} = graphdb_instance:create_instance(Project, "M3Six", Cls,
+    _ = [root_instance(Project) || _ <- lists:seq(1, 10)],
+    {ok, Twelve, _} = graphdb_instance:create_instance(Project, "M3Twelve", Cls,
                                                     Root),
-    ?assertEqual(?NREF_NAMES, Six),
+    ?assertEqual(?NREF_INST_NAME_ATTRS, Twelve),
     Session = graphdb_query:new_session(Project),
     Reply = graphdb_query:execute_query(
         #q_find_path{from = A1, to = Cls, max_depth = 2,
