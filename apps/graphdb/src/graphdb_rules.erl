@@ -21,6 +21,10 @@
 %% mirrors graphdb_language.  Rule create/retrieve/validation land in
 %% later tasks.
 %%---------------------------------------------------------------------
+%% Rev B Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% create_connection_rule refuses labels that could not label a
+%% connection between two instances (graphdb_attr:check_connection_labels/4).
+%%---------------------------------------------------------------------
 -module(graphdb_rules).
 -behaviour(gen_server).
 
@@ -690,7 +694,9 @@ validate_composition(ParentClass, ChildClass, Mode, Mult, TemplateNref) ->
 	]).
 
 %% validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
-%%                     TemplateNref) -> ok | {error, atom()}
+%%                     TemplateNref) -> ok | {error, term()}
+%% Firing writes its connections without going through add_relationship, so
+%% the label checks are made here; a rule always connects two instances.
 validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
 					TemplateNref) ->
 	chain([
@@ -700,6 +706,8 @@ validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
 		fun() -> validate_referenced_class(TargetClass) end,
 		fun() -> validate_characterization(Char) end,
 		fun() -> validate_reciprocal(Recip) end,
+		fun() -> graphdb_attr:check_connection_labels(Char, Recip,
+			instance, instance) end,
 		fun() -> validate_template(TemplateNref) end
 	]).
 

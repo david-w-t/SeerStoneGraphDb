@@ -144,6 +144,7 @@
 	reciprocal_not_found_rejected/1,
 	not_a_relationship_attribute_rejected/1,
 	reciprocal_not_a_relationship_attribute_rejected/1,
+	connection_rule_checks_label_pair/1,
 	template_not_found_rejected/1,
 	not_a_template_rejected/1,
 	invalid_mode_rejected/1,
@@ -232,6 +233,7 @@ groups() ->
 			reciprocal_not_found_rejected,
 			not_a_relationship_attribute_rejected,
 			reciprocal_not_a_relationship_attribute_rejected,
+			connection_rule_checks_label_pair,
 			template_not_found_rejected,
 			not_a_template_rejected,
 			invalid_mode_rejected,
@@ -813,6 +815,28 @@ reciprocal_not_a_relationship_attribute_rejected(_Config) ->
 	?assertEqual({error, reciprocal_not_a_relationship_attribute},
 		graphdb_rules:create_connection_rule(
 			environment, "x", Source, Char, Lit, Target, mandatory, {1, 1})),
+	?assertEqual(Before, table_size(nodes)).
+
+%% Rules connect instances, so their labels must be able to: rule firing
+%% writes connections without going through add_relationship.
+connection_rule_checks_label_pair(_Config) ->
+	Source = make_class("Order"),
+	Target = make_class("Customer"),
+	{K, KR}   = make_rel_pair("placed_by", "placed"),
+	{_L, LR}  = make_rel_pair("billed_to", "pays"),
+	{ok, Type} = graphdb_attr:create_relationship_type("Commerce"),
+	{ok, #{applies_to := AppliesTo, applied_by := AppliedBy}} =
+		graphdb_rules:seeded_nrefs(),
+	Before = table_size(nodes),
+	lists:foreach(fun({Char, Recip, Reason}) ->
+		?assertEqual({error, Reason},
+			graphdb_rules:create_connection_rule(environment, "x", Source,
+				Char, Recip, Target, mandatory, {1, 1}))
+	end, [
+		{28, 27, {structural_arc_label, 28}},
+		{K, LR, {reciprocal_mismatch, K, LR}},
+		{Type, KR, {characterization_not_paired, Type}},
+		{AppliesTo, AppliedBy, {source_kind_mismatch, [class], instance}}]),
 	?assertEqual(Before, table_size(nodes)).
 
 template_not_found_rejected(_Config) ->
