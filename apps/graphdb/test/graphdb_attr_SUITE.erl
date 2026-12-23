@@ -64,6 +64,7 @@
 	template_avp_marker_stamped/1,
 	template_avp_marker_idempotent/1,
 	seeds_attribute_literals_subgroup/1,
+	seeds_instance_literals_group/1,
 	attr_literal_seeds_parented_under_subgroup/1,
 	seeds_instantiable_marker/1,
 	seeds_retired_marker/1,
@@ -125,6 +126,7 @@ groups() ->
 			template_avp_marker_stamped,
 			template_avp_marker_idempotent,
 			seeds_attribute_literals_subgroup,
+			seeds_instance_literals_group,
 			attr_literal_seeds_parented_under_subgroup,
 			seeds_instantiable_marker,
 			seeds_retired_marker
@@ -377,6 +379,24 @@ seeds_attribute_literals_subgroup(_Config) ->
 	{ok, Node} = graphdb_attr:get_attribute(AttrLitNref),
 	?assertEqual(attribute, Node#node.kind),
 	?assertEqual([?NREF_LITERALS], Node#node.parents).
+
+%%-----------------------------------------------------------------------------
+%% The Instance Literals group is a permanent-tier seed under Literals (7),
+%% beside Attribute Literals, and is addressable by label.
+%%-----------------------------------------------------------------------------
+seeds_instance_literals_group(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, #{instance_literals_group := IL,
+	       attribute_literals_group := AL}} = graphdb_attr:seeded_nrefs(),
+	?assert(IL > ?NREF_ENGLISH andalso IL < ?NREF_START),
+	?assertNotEqual(AL, IL),
+	{ok, Node} = graphdb_attr:get_attribute(IL),
+	?assertEqual([?NREF_LITERALS], Node#node.parents),
+	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE,
+		value => "Instance Literals"}, Node#node.attribute_value_pairs)),
+	?assertEqual({ok, literal}, graphdb_attr:attribute_type_of(IL)),
+	?assertEqual({ok, IL}, graphdb_seeds:nref(instance_literals_group)).
 
 %%-----------------------------------------------------------------------------
 %% After Task 2, literal_type, target_kind, relationship_avp, and
@@ -758,10 +778,11 @@ list_attributes_includes_bootstrap_and_runtime(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	{ok, Before} = graphdb_attr:list_attributes(),
 	%% Bootstrap has 27 attribute nodes (nrefs 6-31 = 26, plus lang_code);
-	%% seeding adds: Attribute Literals sub-group (1) + 8 literal attrs
+	%% seeding adds: Attribute Literals and Instance Literals
+	%% sub-groups (2) + 8 literal attrs
 	%% (literal_type, target_kind, relationship_avp, attribute_type,
-	%% instantiable, retired, remote_project, remote_nref) = 9 total
-	?assertEqual(27 + 9, length(Before)),
+	%% instantiable, retired, remote_project, remote_nref) = 10 total
+	?assertEqual(27 + 10, length(Before)),
 
 	{ok, _} = graphdb_attr:create_name_attribute("One"),
 	{ok, _} = graphdb_attr:create_name_attribute("Two"),

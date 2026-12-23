@@ -46,6 +46,10 @@
 %% {permanent_node_immutable, Nref} rather than rewrite a cached seed;
 %% retro_stamp_attribute_types/0 returns that error without crashing.
 %%---------------------------------------------------------------------
+%% Rev C Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% Attribute placement: seeds the Instance Literals group under
+%% Literals (7).
+%%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
 
@@ -107,6 +111,7 @@
 
 -record(state, {
 	attribute_literals_group_nref,	%% integer() -- Attribute Literals sub-group
+	instance_literals_group_nref,	%% integer() -- Instance Literals sub-group
 	literal_type_nref,				%% integer() -- seeded literal attribute
 	target_kind_nref,				%% integer() -- seeded literal attribute
 	relationship_avp_nref,			%% integer() -- seeded literal attribute
@@ -307,14 +312,15 @@ attribute_type_of(Nref) ->
 
 %%-----------------------------------------------------------------------------
 %% seeded_nrefs() -> {ok, #{attribute_literals_group => integer(),
+%%                          instance_literals_group  => integer(),
 %%                          literal_type             => integer(),
 %%                          target_kind              => integer(),
 %%                          relationship_avp         => integer(),
 %%                          attribute_type           => integer(),
 %%                          instantiable             => integer()}}
 %%
-%% Returns the nrefs of the Attribute Literals sub-group and the five
-%% seeded runtime literal attributes.  Primarily intended for other
+%% Returns the nrefs of the Attribute Literals and Instance Literals
+%% sub-groups and the seeded runtime literal attributes.  Primarily intended for other
 %% graphdb workers and integration tests.
 %%-----------------------------------------------------------------------------
 seeded_nrefs() ->
@@ -351,6 +357,8 @@ init([]) ->
 		AttrLitNref = ensure_seed("Attribute Literals", ?NREF_LITERALS),
 		State = #state{
 			attribute_literals_group_nref = AttrLitNref,
+			instance_literals_group_nref  =
+				ensure_seed("Instance Literals", ?NREF_LITERALS),
 			literal_type_nref     = ensure_seed("literal_type", AttrLitNref),
 			target_kind_nref      = ensure_seed("target_kind", AttrLitNref),
 			relationship_avp_nref = ensure_seed("relationship_avp", AttrLitNref),
@@ -364,10 +372,11 @@ init([]) ->
 		ok = retro_stamp_bootstrap_attribute_types(
 			State#state.attribute_type_nref),
 		logger:info("graphdb_attr: started (attribute_literals_group=~p, "
-			"literal_type=~p, target_kind=~p, relationship_avp=~p, "
+			"instance_literals_group=~p, literal_type=~p, target_kind=~p, relationship_avp=~p, "
 			"attribute_type=~p, instantiable=~p, retired=~p, "
 			"remote_project=~p, remote_nref=~p)",
-			[AttrLitNref, State#state.literal_type_nref,
+			[AttrLitNref, State#state.instance_literals_group_nref,
+			 State#state.literal_type_nref,
 			 State#state.target_kind_nref, State#state.relationship_avp_nref,
 			 State#state.attribute_type_nref, State#state.instantiable_nref,
 			 State#state.retired_nref, State#state.remote_project_nref,
@@ -427,6 +436,7 @@ handle_call({attribute_type_of, Nref}, _From,
 handle_call(seeded_nrefs, _From, State) ->
 	Reply = {ok, #{
 		attribute_literals_group => State#state.attribute_literals_group_nref,
+		instance_literals_group  => State#state.instance_literals_group_nref,
 		literal_type     => State#state.literal_type_nref,
 		target_kind      => State#state.target_kind_nref,
 		relationship_avp => State#state.relationship_avp_nref,
