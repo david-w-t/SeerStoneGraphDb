@@ -43,6 +43,11 @@
 %%---------------------------------------------------------------------
 %% Common Test callbacks
 %%---------------------------------------------------------------------
+-define(WARN_PROBE, graphdb_attr_placement_probe).
+
+%% logger handler callback
+-export([log/2]).
+
 -export([
 	all/0,
 	groups/0,
@@ -84,6 +89,12 @@
 	named_wrappers_take_explicit_parent/1,
 	default_parents/1,
 	instance_literals_survives_restart/1,
+	blocked_parents_write_nothing/1,
+	placement_follows_runtime_parent/1,
+	families_14_and_15_warn/1,
+	permanent_phase_is_not_gated/1,
+	gate_fails_closed_without_cache/1,
+	shape_is_checked_before_parent/1,
 	%% Lookups
 	get_attribute_returns_node/1,
 	get_attribute_not_found/1,
@@ -147,7 +158,13 @@ groups() ->
 			create_value_attribute_bad_args,
 			named_wrappers_take_explicit_parent,
 			default_parents,
-			instance_literals_survives_restart
+			instance_literals_survives_restart,
+			blocked_parents_write_nothing,
+			placement_follows_runtime_parent,
+			families_14_and_15_warn,
+			permanent_phase_is_not_gated,
+			gate_fails_closed_without_cache,
+			shape_is_checked_before_parent
 		]},
 		{lookups, [], [
 			get_attribute_returns_node,
@@ -664,11 +681,11 @@ create_value_attribute_under_parent(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	{ok, #{attribute_type := At}} = graphdb_attr:seeded_nrefs(),
 	{ok, Nref} =
-		graphdb_attr:create_value_attribute("CatName", name, [],
-			?NREF_CAT_NAME_ATTRS),
+		graphdb_attr:create_value_attribute("ClsName", name, [],
+			?NREF_CLS_NAME_ATTRS),
 	{ok, Node} = graphdb_attr:get_attribute(Nref),
-	?assertEqual([?NREF_CAT_NAME_ATTRS], Node#node.parents),
-	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "CatName"},
+	?assertEqual([?NREF_CLS_NAME_ATTRS], Node#node.parents),
+	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "ClsName"},
 		Node#node.attribute_value_pairs)),
 	?assert(lists:member(#{attribute => At, value => name},
 		Node#node.attribute_value_pairs)).
@@ -743,18 +760,115 @@ instance_literals_survives_restart(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_literal_attribute/3 with an explicit parent nref places the new
-%% node under that parent rather than defaulting to the Literals subtree.
+%% node under that parent rather than the default parent.
 %%-----------------------------------------------------------------------------
 create_literal_attribute_under_custom_parent(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
-	%% Create a sub-group under Literals (7), then a literal attr under it.
+	%% Create a sub-group (default parent), then a literal attr under it.
 	{ok, SubgroupNref} = graphdb_attr:create_literal_attribute(
-		"test_subgroup", group, ?NREF_LITERALS),
+		"test_subgroup", group),
 	{ok, ChildNref} = graphdb_attr:create_literal_attribute(
 		"test_child", integer, SubgroupNref),
 	{ok, Child} = graphdb_attr:get_attribute(ChildNref),
 	?assertEqual([SubgroupNref], Child#node.parents).
+
+
+%%-----------------------------------------------------------------------------
+%% Placement gate (attribute-placement Piece B)
+%%-----------------------------------------------------------------------------
+blocked_parents_write_nothing(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	{ok, AL} = graphdb_seeds:nref(attribute_literals_group),
+	{ok, Retired} = graphdb_seeds:nref(retired),
+	Sizes = fun() -> {mnesia:table_info(nodes, size),
+		mnesia:table_info(relationships, size)} end,
+	Before = Sizes(),
+	Always = [6, 7, 8, 9, 10, 13, 17, 28, ?ARC_TEMPLATE, AL, Retired],
+	[?assertEqual({error, {parent_not_allowed, name, P}},
+		graphdb_attr:create_name_attribute("X", P))
+		|| P <- Always ++ [IL, 14, 15, 16]],
+	[?assertEqual({error, {parent_not_allowed, literal, P}},
+		graphdb_attr:create_literal_attribute("X", string, P))
+		|| P <- Always ++ [11, 12, 14, 15, 16]],
+	[begin
+		?assertEqual({error, {parent_not_allowed, relationship, P}},
+			graphdb_attr:create_relationship_type("X", P)),
+		?assertEqual({error, {parent_not_allowed, relationship, P}},
+			graphdb_attr:create_relationship_attribute_pair("X", "Y",
+				instance, P))
+	 end || P <- Always ++ [IL, 11, 12]],
+	?assertEqual(Before, Sizes()).
+
+placement_follows_runtime_parent(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, Group} = graphdb_attr:create_literal_attribute("Group", group),
+	{ok, Sub} = graphdb_attr:create_literal_attribute("Sub", group, Group),
+	?assertMatch({ok, _},
+		graphdb_attr:create_literal_attribute("Leaf", string, Sub)),
+	?assertEqual({error, {parent_not_allowed, name, Sub}},
+		graphdb_attr:create_name_attribute("X", Sub)).
+
+families_14_and_15_warn(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	ok = logger:add_handler(?WARN_PROBE, ?MODULE,
+		#{level => warning, config => #{pid => self()}}),
+	try
+		{ok, _} = graphdb_attr:create_relationship_type("Quiet", 16),
+		?assertEqual(none, next_placement_warning(100)),
+		{ok, T} = graphdb_attr:create_relationship_type("Cls", 15),
+		?assertEqual(#{names => ["Cls"], parent => 15, family => 15},
+			next_placement_warning(1000)),
+		%% Below a runtime parent the family is still the seed's.
+		{ok, _} = graphdb_attr:create_relationship_attribute_pair(
+			"F", "R", instance, T),
+		?assertEqual(#{names => ["F", "R"], parent => T, family => 15},
+			next_placement_warning(1000)),
+		{ok, _} = graphdb_attr:create_relationship_type("Attr", 14),
+		?assertEqual(#{names => ["Attr"], parent => 14, family => 14},
+			next_placement_warning(1000)),
+		%% One warning per call, not one per label.
+		?assertEqual(none, next_placement_warning(100))
+	after
+		logger:remove_handler(?WARN_PROBE)
+	end.
+
+permanent_phase_is_not_gated(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	?assertMatch({ok, _}, graphdb_attr:create_name_attribute("Seed", 6)).
+
+gate_fails_closed_without_cache(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_nref:set_runtime_phase(),
+	?assertEqual({error, {parent_not_allowed, name, 12}},
+		graphdb_attr:create_name_attribute("X")).
+
+shape_is_checked_before_parent(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	?assertEqual({error, {bad_type_args, literal, []}},
+		graphdb_attr:create_value_attribute("X", literal, [], 6)),
+	?assertEqual({error, {bad_attribute_type, frob}},
+		graphdb_attr:create_value_attribute("X", frob, [], 99999999)),
+	?assertEqual({error, {parent_not_attribute, category}},
+		graphdb_attr:create_name_attribute("X", 2)).
+
+%% logger handler callback: forwards placement warnings to the test case.
+log(#{meta := #{attribute_placement := Placement}},
+		#{config := #{pid := Pid}}) ->
+	Pid ! {placement_warning, Placement},
+	ok;
+log(_Event, _Config) ->
+	ok.
+
+next_placement_warning(Ms) ->
+	receive {placement_warning, Placement} -> Placement
+	after Ms -> none
+	end.
 
 
 %%=============================================================================

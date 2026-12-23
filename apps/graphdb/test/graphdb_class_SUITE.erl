@@ -1446,8 +1446,8 @@ seed_class_writable_before_load(_Config) ->
 	{ok, _} = graphdb_class:start_link(),
 	%% Init-time seeding runs before load/0 and must not be gated.
 	S = seed_class(),
-	ok = graphdb_seeds:erase(),
 	{ok, A} = graphdb_attr:create_literal_attribute("qc_pre", string),
+	ok = graphdb_seeds:erase(),
 	?assertEqual(ok, graphdb_class:add_qualifying_characteristic(S, A)).
 
 seed_guard_passes_non_nref_class_arg(_Config) ->

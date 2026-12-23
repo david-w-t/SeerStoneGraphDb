@@ -47,6 +47,7 @@
 	load_skips_absent_workers/1,
 	lookups_run_inside_a_transaction/1,
 	load_rejects_worker_started_after_flip/1,
+	rules_started_after_flip_is_refused/1,
 	anchor_of_a_seed_is_itself/1,
 	anchor_walks_runtime_parents/1,
 	anchor_none/1,
@@ -76,7 +77,8 @@ groups() ->
 			before_load_nothing_is_seed,
 			load_skips_absent_workers,
 			lookups_run_inside_a_transaction,
-			load_rejects_worker_started_after_flip
+			load_rejects_worker_started_after_flip,
+			rules_started_after_flip_is_refused
 		]},
 		{placement, [], [
 			anchor_of_a_seed_is_itself,
@@ -111,7 +113,10 @@ end_per_suite(_Config) ->
 %%-----------------------------------------------------------------------------
 %% init_per_testcase/2
 %%-----------------------------------------------------------------------------
-init_per_testcase(load_rejects_worker_started_after_flip, Config) ->
+init_per_testcase(TC, Config) when
+		TC =:= load_rejects_worker_started_after_flip;
+		TC =:= rules_started_after_flip_is_refused ->
+	%% graphdb_language and graphdb_rules are left for the case to start.
 	Config1 = setup_isolated_env(Config),
 	start_workers(Config1, false),
 	ok = graphdb_nref:set_runtime_phase(),
@@ -139,7 +144,7 @@ init_per_testcase(_TC, Config) ->
 	ok = graphdb_nref:set_runtime_phase(),
 	Config1.
 
-start_workers(Config, WithRules) ->
+start_workers(Config, WithLateSeeders) ->
 	BootstrapFile = proplists:get_value(bootstrap_file, Config),
 	application:set_env(graphdb, bootstrap_file, BootstrapFile),
 	{ok, _} = rel_id_server:start_link(),
@@ -149,9 +154,10 @@ start_workers(Config, WithRules) ->
 	{ok, _} = graphdb_attr:start_link(),
 	{ok, _} = graphdb_class:start_link(),
 	{ok, _} = graphdb_instance:start_link(),
-	{ok, _} = graphdb_language:start_link(),
-	case WithRules of
-		true  -> {ok, _} = graphdb_rules:start_link();
+	case WithLateSeeders of
+		true ->
+			{ok, _} = graphdb_language:start_link(),
+			{ok, _} = graphdb_rules:start_link();
 		false -> ok
 	end,
 	ok.
@@ -376,12 +382,21 @@ attribute_type_by_subtree(_Config) ->
 	?assertEqual(none, graphdb_seeds:attribute_type(99999999)).
 
 load_rejects_worker_started_after_flip(_Config) ->
-	{ok, _} = graphdb_rules:start_link(),
-	{ok, #{rule := Rule}} = graphdb_rules:seeded_nrefs(),
-	?assert(Rule >= ?NREF_START),
+	{ok, _} = graphdb_language:start_link(),
+	{ok, #{base_language := Base}} = graphdb_language:seeded_nrefs(),
+	?assert(Base >= ?NREF_START),
 	?assertMatch({error, {label_not_seed, _, N}} when N >= ?NREF_START,
 		graphdb_seeds:load()),
 	?assertNot(graphdb_seeds:is_seed(?NREF_ROOT)).
+
+%% graphdb_rules seeds its arc-label pair through the public creator, so a
+%% first start after the flip is stopped by the placement gate, before
+%% load/0 could notice.
+rules_started_after_flip_is_refused(_Config) ->
+	process_flag(trap_exit, true),
+	?assertEqual({error, {init_failed,
+			{parent_not_allowed, relationship, ?NREF_INST_REL_ATTRS}}},
+		graphdb_rules:start_link()).
 
 
 %%=============================================================================
