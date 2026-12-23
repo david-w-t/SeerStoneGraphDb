@@ -1328,8 +1328,11 @@ rebuild_one(NodesTab, RelTab, Nref) ->
 %%   Anything else:
 %%     {error, {unknown_attribute_parent, ParentNref}}
 %%
-%% AVPs is a plain Erlang map (not a graph AVP list), e.g. #{type => integer}.
+%% AVPs is a plain Erlang map (not a graph AVP list), e.g. #{type => integer};
+%% anything else returns {error, {bad_avps, AVPs}}.
 %%-----------------------------------------------------------------------------
+do_create_attribute(_Name, _ParentNref, AVPs) when not is_map(AVPs) ->
+	{error, {bad_avps, AVPs}};
 do_create_attribute(Name, ParentNref, AVPs) ->
 	case graphdb_seeds:attribute_type(ParentNref) of
 		name ->

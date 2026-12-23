@@ -85,6 +85,7 @@
 	create_attribute_unknown_parent/1,
 	create_attribute_honours_parent/1,
 	create_attribute_blocked_parent/1,
+	create_attribute_rejects_non_map_avps/1,
 	create_class_delegates/1,
 	create_instance_delegates/1,
 	add_relationship_delegates/1,
@@ -198,6 +199,7 @@ groups() ->
 			create_attribute_unknown_parent,
 			create_attribute_honours_parent,
 			create_attribute_blocked_parent,
+			create_attribute_rejects_non_map_avps,
 			create_class_delegates,
 			create_instance_delegates,
 			add_relationship_delegates
@@ -319,6 +321,7 @@ init_per_testcase(TC, Config) when
 		TC =:= create_attribute_unknown_parent;
 		TC =:= create_attribute_honours_parent;
 		TC =:= create_attribute_blocked_parent;
+		TC =:= create_attribute_rejects_non_map_avps;
 		TC =:= rebuild_caches_skips_seeds_after_load;
 		TC =:= rebuild_caches_project_ignores_seed_set;
 		TC =:= create_class_delegates;
@@ -769,6 +772,18 @@ create_attribute_blocked_parent(_Config) ->
 		graphdb_mgr:create_attribute("X", 7, #{})),
 	?assertEqual({error, {parent_not_allowed, relationship, 8}},
 		graphdb_mgr:create_attribute("X", 8, #{})).
+
+%%-----------------------------------------------------------------------------
+%% AVPs is a map here but a list elsewhere in the API; a list must come back
+%% as an error, for every attribute type, and leave the server running.
+%%-----------------------------------------------------------------------------
+create_attribute_rejects_non_map_avps(_Config) ->
+	Mgr = whereis(graphdb_mgr),
+	{ok, IL} = graphdb_seeds:nref(instance_literals_group),
+	[?assertEqual({error, {bad_avps, []}},
+		graphdb_mgr:create_attribute("X", Parent, []))
+		|| Parent <- [?NREF_INST_NAME_ATTRS, IL, ?NREF_INST_REL_ATTRS]],
+	?assertEqual(Mgr, whereis(graphdb_mgr)).
 
 %%-----------------------------------------------------------------------------
 %% create_class delegates to graphdb_class; the new node is readable.
