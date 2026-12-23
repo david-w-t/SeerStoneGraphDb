@@ -85,7 +85,12 @@
 	add_relationship_rejects_missing_reciprocal/1,
 	add_relationship_rejects_non_attribute_char/1,
 	add_relationship_rejects_non_attribute_reciprocal/1,
-	add_relationship_rejects_target_kind_mismatch/1,
+	connection_refuses_structural_label/1,
+	connection_refuses_unpaired_label/1,
+	connection_refuses_wrong_reciprocal/1,
+	connection_refuses_source_kind/1,
+	connection_refuses_target_kind/1,
+	connection_accepts_reversed_pair/1,
 	add_relationship_rejects_source_has_no_class/1,
 	add_relationship_rejects_target_has_no_class/1,
 	add_relationship_stamps_user_avps/1,
@@ -262,7 +267,12 @@ groups() ->
 			add_relationship_rejects_missing_reciprocal,
 			add_relationship_rejects_non_attribute_char,
 			add_relationship_rejects_non_attribute_reciprocal,
-			add_relationship_rejects_target_kind_mismatch,
+			connection_refuses_structural_label,
+			connection_refuses_unpaired_label,
+			connection_refuses_wrong_reciprocal,
+			connection_refuses_source_kind,
+			connection_refuses_target_kind,
+			connection_accepts_reversed_pair,
 			add_relationship_rejects_source_has_no_class,
 			add_relationship_rejects_target_has_no_class,
 			add_relationship_stamps_user_avps,
@@ -969,19 +979,63 @@ add_relationship_rejects_non_attribute_reciprocal(_Config) ->
 		graphdb_instance:add_relationship(proj(), A, Char, B, 5)).
 
 %%-----------------------------------------------------------------------------
-%% target whose kind disagrees with the characterization's
-%% target_kind AVP is rejected.  Char declares target_kind=class but the
-%% target is an instance.
+%% The label checks (relationship label pairs, Piece C).  Every refusal must
+%% leave the project's relationship table as it was.
 %%-----------------------------------------------------------------------------
-add_relationship_rejects_target_kind_mismatch(_Config) ->
+connection_refuses_structural_label(_Config) ->
+	{A, B, {K, KR}, _} = label_fixture(),
+	[refused({structural_arc_label, N}, A, N, B, KR) || N <- lists:seq(21, 31)],
+	refused({structural_arc_label, 27}, A, K, B, 27),
+	%% A matching pair of structural labels is no better.
+	refused({structural_arc_label, 28}, A, 28, B, 27).
+
+connection_refuses_unpaired_label(_Config) ->
+	{A, B, {_K, KR}, _} = label_fixture(),
+	{ok, Type} = graphdb_attr:create_relationship_type("Acquaintance"),
+	refused({characterization_not_paired, Type}, A, Type, B, KR),
+	refused({characterization_not_paired, 16}, A, 16, B, KR).
+
+connection_refuses_wrong_reciprocal(_Config) ->
+	{A, B, {K, _KR}, {_L, LR}} = label_fixture(),
+	refused({reciprocal_mismatch, K, LR}, A, K, B, LR),
+	refused({reciprocal_mismatch, K, K}, A, K, B, K).
+
+connection_refuses_source_kind(_Config) ->
+	{A, B, _, _} = label_fixture(),
+	{ok, {Char, Recip}} = graphdb_attr:create_relationship_attribute_pair(
+		"Covers", "CoveredBy", instance, ?NREF_CLS_REL_ATTRS),
+	refused({source_kind_mismatch, [class], instance}, A, Char, B, Recip).
+
+connection_refuses_target_kind(_Config) ->
+	{A, _B, {K, KR}, _} = label_fixture(),
+	Project = proj(),
+	ClassLike = graphdb_project:next_nref(Project),
+	ok = mnesia:dirty_write(graphdb_ns:node_table(Project),
+		#node{nref = ClassLike, kind = class, attribute_value_pairs = []}),
+	refused({target_kind_mismatch, [instance], class}, A, K, ClassLike, KR).
+
+connection_accepts_reversed_pair(_Config) ->
+	{A, B, {K, KR}, _} = label_fixture(),
+	?assertEqual(ok,
+		graphdb_instance:add_relationship(proj(), B, KR, A, K)).
+
+%% label_fixture() -> {A, B, {K, KR}, {L, LR}}: two instances, two pairs.
+label_fixture() ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
-	%% target_kind=class, but B is an instance
-	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Has", "HeldBy", class),
-	?assertEqual({error, {target_kind_mismatch, class, instance}},
-		graphdb_instance:add_relationship(proj(), A, Char, B, Recip)).
+	{ok, Knows} =
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+	{ok, Likes} =
+		graphdb_attr:create_relationship_attribute_pair("Likes", "LikedBy", instance),
+	{A, B, Knows, Likes}.
+
+refused(Reason, Source, Char, Target, Recip) ->
+	Tab = graphdb_ns:rel_table(proj()),
+	Before = mnesia:table_info(Tab, size),
+	?assertEqual({error, Reason},
+		graphdb_instance:add_relationship(proj(), Source, Char, Target, Recip)),
+	?assertEqual(Before, mnesia:table_info(Tab, size)).
 
 %%-----------------------------------------------------------------------------
 %% source that exists and passes endpoint validation but has no instance->class
@@ -989,8 +1043,8 @@ add_relationship_rejects_target_kind_mismatch(_Config) ->
 %% Project-scoped (SP2), so an environment class nref would simply be
 %% source_not_found -- root() (a genuine project instance seeded directly,
 %% bypassing create_instance's membership write) is such a node instead:
-%% validate_arc_endpoints does not constrain the source's kind, and root()
-%% has no ?ARC_INST_TO_CLASS arc.
+%% it is an instance, so the label checks pass, and it has no
+%% ?ARC_INST_TO_CLASS arc.
 %%-----------------------------------------------------------------------------
 add_relationship_rejects_source_has_no_class(_Config) ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
@@ -1003,25 +1057,23 @@ add_relationship_rejects_source_has_no_class(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% target that exists and passes endpoint validation but has no instance->class
-%% membership arc is rejected.  Char's target_kind=class requires the target's
-%% kind field to be class; TargetNref lookups are Project-scoped (SP2), so an
-%% environment class nref would simply be target_not_found -- seed a raw
-%% kind=class node directly into Project's own table instead: it satisfies
-%% check_target_kind's target_kind=class requirement while still lacking an
-%% ?ARC_INST_TO_CLASS arc.
+%% membership arc is rejected.  TargetNref lookups are Project-scoped (SP2),
+%% so an environment class nref would simply be target_not_found -- write a
+%% bare instance node into Project's own table instead: the label checks
+%% accept it, and it has no ?ARC_INST_TO_CLASS arc.
 %%-----------------------------------------------------------------------------
 add_relationship_rejects_target_has_no_class(_Config) ->
 	Project = proj(),
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, A, _} = graphdb_instance:create_instance(Project, "A", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Has", "HeldBy", class),
-	ClassLikeNref = graphdb_project:next_nref(Project),
-	ClassLikeNode = #node{nref = ClassLikeNref, kind = class,
+		graphdb_attr:create_relationship_attribute_pair("Has", "HeldBy", instance),
+	BareNref = graphdb_project:next_nref(Project),
+	BareNode = #node{nref = BareNref, kind = instance,
 						   attribute_value_pairs = []},
-	ok = mnesia:dirty_write(graphdb_ns:node_table(Project), ClassLikeNode),
-	?assertEqual({error, {target_has_no_class, ClassLikeNref}},
-		graphdb_instance:add_relationship(Project, A, Char, ClassLikeNref, Recip)).
+	ok = mnesia:dirty_write(graphdb_ns:node_table(Project), BareNode),
+	?assertEqual({error, {target_has_no_class, BareNref}},
+		graphdb_instance:add_relationship(Project, A, Char, BareNref, Recip)).
 
 
 %%-----------------------------------------------------------------------------

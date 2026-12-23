@@ -57,6 +57,7 @@
 %% Rev D Date: December 2026 Author: (completion of Dallas Noyes's design)
 %% Relationship label pairs: seeds source_kind and reciprocal_attribute,
 %% and stamps both on every arc label, seed or runtime.
+%% check_connection_labels/4 checks the labels of a proposed connection.
 %%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
@@ -156,6 +157,8 @@
 		list_attributes/0,
 		list_relationship_types/0,
 		attribute_type_of/1,
+		%% Label check (plain function, safe inside a transaction)
+		check_connection_labels/4,
 		%% Seeded nref accessors
 		seeded_nrefs/0,
 		%% Cross-worker stamping
@@ -323,6 +326,50 @@ list_relationship_types() ->
 %%-----------------------------------------------------------------------------
 attribute_type_of(Nref) ->
 	gen_server:call(?MODULE, {attribute_type_of, Nref}).
+
+
+%%-----------------------------------------------------------------------------
+%% check_connection_labels(Char, Recip, SourceKind, TargetKind) ->
+%%     ok | {error, Reason}
+%%
+%% Whether Char and Recip may label a connection from a node of SourceKind
+%% to one of TargetKind.  First failure wins:
+%%
+%%   {structural_arc_label, N}               N is one of the scaffold labels
+%%                                           21-31, which the kernel writes
+%%   {characterization_not_paired, Char}     Char is no label (a type, say)
+%%   {reciprocal_mismatch, Char, Recip}      Recip is not Char's partner
+%%   {source_kind_mismatch, Allowed, Kind}   Allowed is a list of kinds
+%%   {target_kind_mismatch, Allowed, Kind}   as above; what Recip may start
+%%                                           from is what Char may end at
+%%
+%% A plain function: no gen_server call, so it may run inside a transaction.
+%% The caller has checked that both nrefs are attributes.
+%%-----------------------------------------------------------------------------
+check_connection_labels(Char, _Recip, _SourceKind, _TargetKind)
+		when Char >= ?ARC_CAT_PARENT, Char =< ?ARC_TEMPLATE ->
+	{error, {structural_arc_label, Char}};
+check_connection_labels(_Char, Recip, _SourceKind, _TargetKind)
+		when Recip >= ?ARC_CAT_PARENT, Recip =< ?ARC_TEMPLATE ->
+	{error, {structural_arc_label, Recip}};
+check_connection_labels(Char, Recip, SourceKind, TargetKind) ->
+	case graphdb_seeds:reciprocal(Char) of
+		{ok, Recip} ->
+			check_end_kinds(graphdb_seeds:source_kinds(Char), SourceKind,
+				graphdb_seeds:source_kinds(Recip), TargetKind);
+		{ok, _Other} ->
+			{error, {reciprocal_mismatch, Char, Recip}};
+		unpaired ->
+			{error, {characterization_not_paired, Char}}
+	end.
+
+check_end_kinds(SourceKinds, SourceKind, TargetKinds, TargetKind) ->
+	case {lists:member(SourceKind, SourceKinds),
+			lists:member(TargetKind, TargetKinds)} of
+		{true, true} -> ok;
+		{false, _}   -> {error, {source_kind_mismatch, SourceKinds, SourceKind}};
+		{true, _}    -> {error, {target_kind_mismatch, TargetKinds, TargetKind}}
+	end.
 
 
 %%-----------------------------------------------------------------------------

@@ -113,6 +113,7 @@
 	mutate_single_retire_and_unretire/1,
 	mutate_mixed_all_succeed/1,
 	mutate_atomic_rollback/1,
+	mutate_label_mismatch_rolls_back/1,
 	mutate_read_your_writes_rollback/1,
 	mutate_malformed_term/1,
 	mutate_permanent_tier_guard/1,
@@ -231,6 +232,7 @@ groups() ->
 			mutate_single_retire_and_unretire,
 			mutate_mixed_all_succeed,
 			mutate_atomic_rollback,
+			mutate_label_mismatch_rolls_back,
 			mutate_read_your_writes_rollback,
 			mutate_malformed_term,
 			mutate_permanent_tier_guard,
@@ -333,6 +335,7 @@ init_per_testcase(TC, Config) when
 		TC =:= retire_node_not_found;
 		TC =:= get_node_hides_retired;
 		TC =:= mutate_empty_batch;
+		TC =:= mutate_label_mismatch_rolls_back;
 		TC =:= mutate_single_add_relationship;
 		TC =:= mutate_single_retire_and_unretire;
 		TC =:= mutate_mixed_all_succeed;
@@ -1243,6 +1246,26 @@ mutate_mixed_all_succeed(_Config) ->
 	[#node{attribute_value_pairs = BAVPs}] =
 		mnesia:dirty_read(graphdb_ns:node_table(Project), InstB),
 	?assert(lists:any(fun(#{value := true}) -> true; (_) -> false end, BAVPs)).
+
+%%-----------------------------------------------------------------------------
+%% A connection whose labels are not a pair aborts the batch, and the good
+%% connection before it is rolled back too.
+%%-----------------------------------------------------------------------------
+mutate_label_mismatch_rolls_back(_Config) ->
+	Project = proj(),
+	{ok, ClassNref} = graphdb_class:create_class("MLabels", 3),
+	{ok, A, _} = graphdb_instance:create_instance(Project, "MLA", ClassNref, root()),
+	{ok, B, _} = graphdb_instance:create_instance(Project, "MLB", ClassNref, root()),
+	{ok, {K, KR}} =
+		graphdb_attr:create_relationship_attribute_pair("ML1", "ML1r", instance),
+	{ok, {_L, LR}} =
+		graphdb_attr:create_relationship_attribute_pair("ML2", "ML2r", instance),
+	Tab = graphdb_ns:rel_table(Project),
+	Before = mnesia:table_info(Tab, size),
+	?assertEqual({error, {reciprocal_mismatch, K, LR}},
+		graphdb_mgr:mutate(Project, [{add_relationship, A, K, B, KR},
+			{add_relationship, A, K, B, LR}])),
+	?assertEqual(Before, mnesia:table_info(Tab, size)).
 
 %%-----------------------------------------------------------------------------
 %% Atomic rollback: a valid add_relationship followed by a retire of a
