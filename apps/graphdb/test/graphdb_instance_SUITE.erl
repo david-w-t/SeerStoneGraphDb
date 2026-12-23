@@ -778,7 +778,7 @@ add_relationship_basic(_Config) ->
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	%% Create a relationship attribute pair for testing
 	{ok, {MakesNref, MadeByNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy"),
 	%% Connection rows land in the PROJECT's own relationships table, not
 	%% the environment's -- measure the right one.
 	RelsTab = graphdb_ns:rel_table(proj()),
@@ -795,7 +795,7 @@ add_relationship_both_directions(_Config) ->
 	{ok, Ford, _} = graphdb_instance:create_instance(proj(), "Ford", ClassNref, root()),
 	{ok, Taurus, _} = graphdb_instance:create_instance(proj(), "Taurus", ClassNref, root()),
 	{ok, {MakesNref, MadeByNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy"),
 	ok = graphdb_instance:add_relationship(proj(), Ford, MakesNref, Taurus, MadeByNref),
 
 	%% Ford -> Taurus (char=Makes, reciprocal=MadeBy)
@@ -828,7 +828,7 @@ add_relationship_stamps_template_avp(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	ok = graphdb_instance:add_relationship(proj(), A, Char, B, Recip),
 
 	{atomic, ARels} = mnesia:transaction(fun() ->
@@ -850,7 +850,7 @@ add_relationship_explicit_template(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "Alice", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "Bob", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	ok = graphdb_instance:add_relationship(proj(), A, Char, B, Recip, AltTmpl),
 
 	{atomic, ARels} = mnesia:transaction(fun() ->
@@ -870,7 +870,7 @@ add_relationship_rejects_non_template_nref(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	%% ClassNref is a class, not a template
 	?assertMatch({error, {invalid_template, _, not_a_template}},
 		graphdb_instance:add_relationship(proj(), A, Char, B, Recip, ClassNref)).
@@ -886,7 +886,7 @@ add_relationship_rejects_template_out_of_ancestry(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "Cat", AnimalCls, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "Dog", AnimalCls, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertMatch({error, {template_class_not_in_ancestry, _, _, _, _}},
 		graphdb_instance:add_relationship(proj(), A, Char, B, Recip, VehTmpl)).
 
@@ -900,7 +900,7 @@ add_relationship_no_default_after_delete(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	{atomic, ok} = mnesia:transaction(fun() ->
 		mnesia:delete({nodes, DefaultTmpl})
 	end),
@@ -914,7 +914,7 @@ add_relationship_rejects_missing_source(_Config) ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertEqual({error, {source_not_found, 99999}},
 		graphdb_instance:add_relationship(proj(), 99999, Char, B, Recip)).
 
@@ -925,7 +925,7 @@ add_relationship_rejects_missing_target(_Config) ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertEqual({error, {target_not_found, 99999}},
 		graphdb_instance:add_relationship(proj(), A, Char, 99999, Recip)).
 
@@ -937,7 +937,7 @@ add_relationship_rejects_missing_characterization(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {_Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertEqual({error, {characterization_not_found, 99999}},
 		graphdb_instance:add_relationship(proj(), A, 99999, B, Recip)).
 
@@ -949,7 +949,7 @@ add_relationship_rejects_missing_reciprocal(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, _Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertEqual({error, {reciprocal_not_found, 99999}},
 		graphdb_instance:add_relationship(proj(), A, Char, B, 99999)).
 
@@ -962,7 +962,7 @@ add_relationship_rejects_non_attribute_char(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {_Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertMatch({error, {characterization_not_an_attribute, 5, category}},
 		graphdb_instance:add_relationship(proj(), A, 5, B, Recip)).
 
@@ -974,7 +974,7 @@ add_relationship_rejects_non_attribute_reciprocal(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, _Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	?assertMatch({error, {reciprocal_not_an_attribute, 5, category}},
 		graphdb_instance:add_relationship(proj(), A, Char, B, 5)).
 
@@ -1003,7 +1003,7 @@ connection_refuses_wrong_reciprocal(_Config) ->
 connection_refuses_source_kind(_Config) ->
 	{A, B, _, _} = label_fixture(),
 	{ok, {Char, Recip}} = graphdb_attr:create_relationship_attribute_pair(
-		"Covers", "CoveredBy", instance, ?NREF_CLS_REL_ATTRS),
+		"Covers", "CoveredBy", ?NREF_CLS_REL_ATTRS),
 	refused({source_kind_mismatch, [class], instance}, A, Char, B, Recip).
 
 connection_refuses_target_kind(_Config) ->
@@ -1025,9 +1025,9 @@ label_fixture() ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, Knows} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	{ok, Likes} =
-		graphdb_attr:create_relationship_attribute_pair("Likes", "LikedBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Likes", "LikedBy"),
 	{A, B, Knows, Likes}.
 
 refused(Reason, Source, Char, Target, Recip) ->
@@ -1050,7 +1050,7 @@ add_relationship_rejects_source_has_no_class(_Config) ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	Root = root(),
 	?assertEqual({error, {source_has_no_class, Root}},
 		graphdb_instance:add_relationship(proj(), Root, Char, B, Recip)).
@@ -1067,7 +1067,7 @@ add_relationship_rejects_target_has_no_class(_Config) ->
 	{ok, ClassNref} = graphdb_class:create_class("Thing", 3),
 	{ok, A, _} = graphdb_instance:create_instance(Project, "A", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Has", "HeldBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Has", "HeldBy"),
 	BareNref = graphdb_project:next_nref(Project),
 	BareNode = #node{nref = BareNref, kind = instance,
 						   attribute_value_pairs = []},
@@ -1087,7 +1087,7 @@ add_relationship_stamps_user_avps(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	{ok, Confidence} = graphdb_attr:create_literal_attribute("confidence", float),
 	UserAVP = #{attribute => Confidence, value => 0.95},
 	ok = graphdb_instance:add_relationship(proj(), A, Char, B, Recip, DefaultTmpl,
@@ -1114,7 +1114,7 @@ add_relationship_avps_are_per_direction(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	{ok, Source}     = graphdb_attr:create_literal_attribute("source",  string),
 	{ok, Confidence} = graphdb_attr:create_literal_attribute("conf",    float),
 	FwdOnly = #{attribute => Source,     value => "research-paper"},
@@ -1150,7 +1150,7 @@ add_relationship_default_avps_empty(_Config) ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	ok = graphdb_instance:add_relationship(proj(), A, Char, B, Recip),
 
 	{atomic, ARels} = mnesia:transaction(fun() ->
@@ -1170,7 +1170,7 @@ add_relationship_refuses_retired_endpoint(_Config) ->
 	{ok, Src, _}  = graphdb_instance:create_instance(proj(), "s", ClassNref, root()),
 	{ok, Tgt, _}  = graphdb_instance:create_instance(proj(), "t", ClassNref, root()),
 	{ok, {Fwd, Rec}} =
-		graphdb_attr:create_relationship_attribute_pair("Likes", "LikedBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Likes", "LikedBy"),
 	ok = graphdb_instance:add_relationship(proj(), Src, Fwd, Tgt, Rec),
 	%% Tgt/Tgt2 are project-space nrefs -- retire_node/1 checks the
 	%% environment's permanent-tier boundary and would misclassify a small
@@ -1422,7 +1422,7 @@ resolve_value_from_connected(_Config) ->
 	set_avp(proj(), Ford, TestAttr, "USA"),
 	{ok, Taurus, _} = graphdb_instance:create_instance(proj(), "Taurus", ClassNref, root()),
 	{ok, {MakesNref, MadeByNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy"),
 	ok = graphdb_instance:add_relationship(proj(), Taurus, MadeByNref, Ford, MakesNref),
 	%% Taurus doesn't have country, its class doesn't, no ancestors have it
 	%% — resolved from connected Ford
@@ -1477,7 +1477,7 @@ resolve_value_priority_ancestor_over_connected(_Config) ->
 	{ok, Peer, _} = graphdb_instance:create_instance(proj(), "Peer", ClassNref, root()),
 	set_avp(proj(), Peer, TestAttr, "peer_region"),
 	{ok, {LinksNref, LinkedByNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Links", "LinkedBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Links", "LinkedBy"),
 	ok = graphdb_instance:add_relationship(proj(), Child, LinksNref, Peer, LinkedByNref),
 	%% Child has no local value, class has no value
 	%% Ancestor Parent (priority 3) should win over connected Peer (priority 4)
@@ -1597,7 +1597,7 @@ resolve_value_source_connected(_Config) ->
 	{ok, Taurus, _}    = graphdb_instance:create_instance(proj(), 
 						"Taurus", ClassNref, root()),
 	{ok, {MakesNref, MadeByNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy"),
 	ok = graphdb_instance:add_relationship(proj(), Taurus, MadeByNref, Ford, MakesNref),
 	?assertEqual({ok, "USA", {connected, Ford}},
 		graphdb_instance:resolve_value(proj(), Taurus, TestAttr)).
@@ -2416,8 +2416,7 @@ firing_conn_rollback_discriminable_composition(_Config) ->
 		[#{attribute => InstAttr, value => false}]),
 	{ok, Tgt}       = graphdb_class:create_class("Mfr", 3),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("made_by", "makes",
-														instance),
+		graphdb_attr:create_relationship_attribute_pair("made_by", "makes"),
 	{ok, _} = graphdb_rules:create_composition_rule(
 		environment, "CA", Src, Abstract, mandatory, {1, 1}),
 	{ok, _} = graphdb_rules:create_connection_rule(
@@ -2441,8 +2440,7 @@ firing_conn_rollback_discriminable_connection(_Config) ->
 	{ok, Bolt} = graphdb_class:create_class("Bolt", 3),
 	{ok, Tgt}  = graphdb_class:create_class("Mfr", 3),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("made_by", "makes",
-														instance),
+		graphdb_attr:create_relationship_attribute_pair("made_by", "makes"),
 	{ok, _} = graphdb_rules:create_composition_rule(
 		environment, "CB", Src, Bolt, mandatory, {1, 1}),
 	{ok, _} = graphdb_rules:create_connection_rule(
@@ -2470,8 +2468,7 @@ firing_conn_descendant_in_root_txn(_Config) ->
 	{ok, Bolt}  = graphdb_class:create_class("Bolt", 3),
 	{ok, Tgt}   = graphdb_class:create_class("Mfr", 3),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("made_by", "makes",
-														instance),
+		graphdb_attr:create_relationship_attribute_pair("made_by", "makes"),
 	{ok, _} = graphdb_rules:create_composition_rule(
 		environment, "OB", Owner, Bolt, mandatory, {1, 1}),
 	{ok, _} = graphdb_rules:create_connection_rule(
@@ -2611,7 +2608,7 @@ b4_conn_classes(SrcName, TgtName, Fwd, Rev) ->
 	{ok, Src} = graphdb_class:create_class(SrcName, 3),
 	{ok, Tgt} = graphdb_class:create_class(TgtName, 3),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair(Fwd, Rev, instance),
+		graphdb_attr:create_relationship_attribute_pair(Fwd, Rev),
 	{Src, Tgt, Char, Recip}.
 
 %% the single connection outcome in a report (asserts exactly one rule, one out).
@@ -2726,7 +2723,7 @@ re_setup() ->
 	{ok, A, _} = graphdb_instance:create_instance(proj(), "A", ClassNref, root()),
 	{ok, B, _} = graphdb_instance:create_instance(proj(), "B", ClassNref, root()),
 	{ok, {Char, Recip}} =
-		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Knows", "KnownBy"),
 	#{class => ClassNref, tmpl => DefaultTmpl, a => A, b => B,
 	  char => Char, recip => Recip}.
 

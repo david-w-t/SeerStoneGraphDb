@@ -1657,15 +1657,14 @@ table_size(Tab) ->
 %% characterization nref (a valid, non-abstract connection-arc label).
 make_rel_char(Name, Recip) ->
 	{ok, {Fwd, _Rev}} =
-		graphdb_attr:create_relationship_attribute_pair(Name, Recip, class),
+		graphdb_attr:create_relationship_attribute_pair(Name, Recip),
 	Fwd.
 
 %% make_rel_pair(Name, Recip) -> {FwdNref, RevNref}
-%% target_kind=instance: connection rules fire against instance arcs.  Both
-%% the forward (characterization) and reverse (reciprocal) labels are returned.
+%% The forward (characterization) and reverse (reciprocal) labels are returned.
 make_rel_pair(Name, Recip) ->
 	{ok, {Fwd, Rev}} =
-		graphdb_attr:create_relationship_attribute_pair(Name, Recip, instance),
+		graphdb_attr:create_relationship_attribute_pair(Name, Recip),
 	{Fwd, Rev}.
 
 %% level_nrefs(Levels) -> [integer()]

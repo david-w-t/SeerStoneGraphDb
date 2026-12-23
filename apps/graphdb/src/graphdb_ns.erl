@@ -51,7 +51,7 @@ end)).
 %% (amended 2026-08-02 for home-relative routing). `Home` is the store the
 %% containing record was read from: `environment` or a `graphdb_project`
 %% handle. target_nref and source_nref are NOT roles here — they need the
-%% arc label's target_kind too, so they route through target_namespace/2
+%% target's node kind too, so they route through target_namespace/2
 %% directly at the call site (see that design's §6 code block).
 %%---------------------------------------------------------------------
 namespace_of(_Home, characterization)     -> environment;

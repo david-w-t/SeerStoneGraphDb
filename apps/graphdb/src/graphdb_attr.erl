@@ -16,7 +16,7 @@
 %%
 %%				On first startup, graphdb_attr seeds five runtime
 %%				literal attributes under the `Literals` subtree (nref
-%%				7): `literal_type`, `target_kind`, `relationship_avp`,
+%%				7): `literal_type`, `relationship_avp`,
 %%				`attribute_type`, and `instantiable`.  Subsequent
 %%				startups detect the existing seeds by name and cache
 %%				their nrefs in the gen_server state.
@@ -58,6 +58,8 @@
 %% Relationship label pairs: seeds source_kind and reciprocal_attribute,
 %% and stamps both on every arc label, seed or runtime.
 %% check_connection_labels/4 checks the labels of a proposed connection.
+%% target_kind is removed: the seed, and the argument of
+%% create_relationship_attribute_pair, which is now /2,3.
 %%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
@@ -122,7 +124,6 @@
 	attribute_literals_group_nref,	%% integer() -- Attribute Literals sub-group
 	instance_literals_group_nref,	%% integer() -- Instance Literals sub-group
 	literal_type_nref,				%% integer() -- seeded literal attribute
-	target_kind_nref,				%% integer() -- seeded literal attribute
 	relationship_avp_nref,			%% integer() -- seeded literal attribute
 	attribute_type_nref,			%% integer() -- seeded literal attribute
 	instantiable_nref,				%% integer() -- seeded marker literal attribute
@@ -148,8 +149,8 @@
 		create_name_attribute/2,
 		create_literal_attribute/2,
 		create_literal_attribute/3,
+		create_relationship_attribute_pair/2,
 		create_relationship_attribute_pair/3,
-		create_relationship_attribute_pair/4,
 		create_relationship_type/1,
 		create_relationship_type/2,
 		%% Lookups
@@ -178,15 +179,6 @@
 		terminate/2,
 		code_change/3
 		]).
-
-%%---------------------------------------------------------------------
-%% Test-only exports
-%%---------------------------------------------------------------------
--ifdef(TEST).
--export([
-		valid_target_kind/1
-		]).
--endif.
 
 
 %%=============================================================================
@@ -240,34 +232,23 @@ create_literal_attribute(Name, Type, ParentNref) ->
 
 
 %%-----------------------------------------------------------------------------
-%% create_relationship_attribute_pair(Name, ReciprocalName, TargetKind) ->
+%% create_relationship_attribute_pair(Name, ReciprocalName)
+%%     -> default parent 16
+%% create_relationship_attribute_pair(Name, ReciprocalName, ParentNref)
 %%     {ok, {Nref, ReciprocalNref}} | {error, term()}
 %%
-%% Creates a reciprocal pair of arc label attribute nodes under the
-%% default parent, Instance Relationships (nref 16).
+%% Creates two arc labels, each other's reciprocal, under one parent:
+%% typically Instance Relationships (16) or a runtime type below it.  Each
+%% records the other (reciprocal_attribute) and what a row it labels may
+%% start from (source_kind), which follows from the family it is in:
+%% instance under 16, class under 15, attribute under 14.
 %%-----------------------------------------------------------------------------
-create_relationship_attribute_pair(Name, ReciprocalName, TargetKind) ->
-	create_relationship_attribute_pair(Name, ReciprocalName, TargetKind,
-		default).
+create_relationship_attribute_pair(Name, ReciprocalName) ->
+	create_relationship_attribute_pair(Name, ReciprocalName, default).
 
-%%-----------------------------------------------------------------------------
-%% create_relationship_attribute_pair(Name, ReciprocalName, TargetKind,
-%%                                    ParentNref) ->
-%%     {ok, {Nref, ReciprocalNref}} | {error, term()}
-%%
-%% As /3 but files both arc-label nodes under ParentNref.  ParentNref
-%% must name an existing kind=attribute node (validated server-side);
-%% typically Instance Relationships (16) or a runtime type below it.
-%%-----------------------------------------------------------------------------
-create_relationship_attribute_pair(Name, ReciprocalName, TargetKind, ParentNref) ->
-	case valid_target_kind(TargetKind) of
-		true ->
-			gen_server:call(?MODULE,
-				{create_relationship_attribute_pair, Name, ReciprocalName,
-					TargetKind, ParentNref});
-		false ->
-			{error, {invalid_target_kind, TargetKind}}
-	end.
+create_relationship_attribute_pair(Name, ReciprocalName, ParentNref) ->
+	gen_server:call(?MODULE,
+		{create_relationship_attribute_pair, Name, ReciprocalName, ParentNref}).
 
 
 %%-----------------------------------------------------------------------------
@@ -376,7 +357,6 @@ check_end_kinds(SourceKinds, SourceKind, TargetKinds, TargetKind) ->
 %% seeded_nrefs() -> {ok, #{attribute_literals_group => integer(),
 %%                          instance_literals_group  => integer(),
 %%                          literal_type             => integer(),
-%%                          target_kind              => integer(),
 %%                          relationship_avp         => integer(),
 %%                          attribute_type           => integer(),
 %%                          instantiable             => integer(),
@@ -427,7 +407,6 @@ init([]) ->
 			instance_literals_group_nref  =
 				ensure_seed("Instance Literals", ?NREF_LITERALS),
 			literal_type_nref     = ensure_seed("literal_type", AttrLitNref),
-			target_kind_nref      = ensure_seed("target_kind", AttrLitNref),
 			relationship_avp_nref = ensure_seed("relationship_avp", AttrLitNref),
 			attribute_type_nref   = ensure_seed("attribute_type", AttrLitNref),
 			instantiable_nref     = ensure_seed("instantiable", AttrLitNref),
@@ -443,13 +422,13 @@ init([]) ->
 			State#state.attribute_type_nref),
 		ok = stamp_seed_labels(State),
 		logger:info("graphdb_attr: started (attribute_literals_group=~p, "
-			"instance_literals_group=~p, literal_type=~p, target_kind=~p, relationship_avp=~p, "
+			"instance_literals_group=~p, literal_type=~p, relationship_avp=~p, "
 			"attribute_type=~p, instantiable=~p, retired=~p, "
 			"remote_project=~p, remote_nref=~p, source_kind=~p, "
 			"reciprocal_attribute=~p)",
 			[AttrLitNref, State#state.instance_literals_group_nref,
 			 State#state.literal_type_nref,
-			 State#state.target_kind_nref, State#state.relationship_avp_nref,
+			 State#state.relationship_avp_nref,
 			 State#state.attribute_type_nref, State#state.instantiable_nref,
 			 State#state.retired_nref, State#state.remote_project_nref,
 			 State#state.remote_nref_nref, State#state.source_kind_nref,
@@ -478,16 +457,14 @@ handle_call({create_value_attribute, Name, AttrType, TypeArgs, Parent},
 	{reply, Reply, State};
 
 handle_call({create_relationship_attribute_pair, Name, ReciprocalName,
-		TargetKind, Parent},
-		_From, #state{target_kind_nref = TkAttr} = State) ->
+		Parent}, _From, State) ->
 	ParentNref = resolve_parent(relationship, Parent, State),
 	Reply = case check_parent(relationship, ParentNref,
 			[Name, ReciprocalName]) of
 		ok ->
 			case pair_kinds(Name, ReciprocalName, ParentNref) of
 				{ok, Kinds} ->
-					Extra = [#{attribute => TkAttr, value => TargetKind},
-							 attr_type_avp(relationship, State)],
+					Extra = [attr_type_avp(relationship, State)],
 					do_create_relationship_attribute_pair(Name, ReciprocalName,
 						Extra, Kinds, ParentNref, State);
 				{error, _} = Err ->
@@ -519,7 +496,6 @@ handle_call(seeded_nrefs, _From, State) ->
 		attribute_literals_group => State#state.attribute_literals_group_nref,
 		instance_literals_group  => State#state.instance_literals_group_nref,
 		literal_type     => State#state.literal_type_nref,
-		target_kind      => State#state.target_kind_nref,
 		relationship_avp => State#state.relationship_avp_nref,
 		attribute_type   => State#state.attribute_type_nref,
 		instantiable     => State#state.instantiable_nref,
@@ -561,16 +537,6 @@ code_change(_OldVsn, State, _Extra) ->
 %%=============================================================================
 %% Internal Functions
 %%=============================================================================
-
-%%-----------------------------------------------------------------------------
-%% valid_target_kind(TargetKind) -> boolean()
-%%-----------------------------------------------------------------------------
-valid_target_kind(category)  -> true;
-valid_target_kind(attribute) -> true;
-valid_target_kind(class)     -> true;
-valid_target_kind(instance)  -> true;
-valid_target_kind(_)         -> false.
-
 
 %%-----------------------------------------------------------------------------
 %% ensure_seed(Name, ParentNref) -> Nref
@@ -940,28 +906,27 @@ do_list_attributes() ->
 %%-----------------------------------------------------------------------------
 %% do_list_relationship_types(State) -> {ok, [#node{}]} | {error, term()}
 %%
-%% A runtime relationship attribute is an arc label when it carries a
-%% target_kind AVP and a grouping type when it does not.  Piece C (label
-%% pairs) removes target_kind; the test then becomes reciprocal_attribute.
+%% A runtime relationship attribute is an arc label when it records its
+%% reciprocal (reciprocal_attribute) and a grouping type when it does not.
 %%-----------------------------------------------------------------------------
 do_list_relationship_types(#state{attribute_type_nref = AtAttr,
-		target_kind_nref = TkAttr}) ->
+		reciprocal_attribute_nref = RaAttr}) ->
 	case do_list_attributes() of
 		{ok, Nodes} ->
-			{ok, [N || N <- Nodes, is_relationship_type(N, AtAttr, TkAttr)]};
+			{ok, [N || N <- Nodes, is_relationship_type(N, AtAttr, RaAttr)]};
 		{error, _} = Err ->
 			Err
 	end.
 
-is_relationship_type(#node{nref = Nref}, _AtAttr, _TkAttr)
+is_relationship_type(#node{nref = Nref}, _AtAttr, _RaAttr)
 		when Nref =:= ?NREF_CAT_REL_ATTRS; Nref =:= ?NREF_ATTR_REL_ATTRS;
 			 Nref =:= ?NREF_CLS_REL_ATTRS; Nref =:= ?NREF_INST_REL_ATTRS ->
 	true;
 is_relationship_type(#node{nref = Nref, attribute_value_pairs = AVPs},
-		AtAttr, TkAttr) ->
+		AtAttr, RaAttr) ->
 	not graphdb_seeds:is_seed(Nref)
 		andalso find_attribute_type_value(AtAttr, AVPs) =:= {ok, relationship}
-		andalso find_attribute_type_value(TkAttr, AVPs) =:= not_found.
+		andalso find_attribute_type_value(RaAttr, AVPs) =:= not_found.
 
 
 %%-----------------------------------------------------------------------------

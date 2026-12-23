@@ -288,7 +288,7 @@ init_per_testcase(_TC, Config) ->
 	{ok, _} = graphdb_nref:start_link(),
 	%% Start graphdb_mgr to trigger bootstrap load (populates Mnesia)
 	{ok, _} = graphdb_mgr:start_link(),
-	%% Start graphdb_attr (seeds literal_type, target_kind, relationship_avp)
+	%% Start graphdb_attr (seeds literal_type, relationship_avp)
 	{ok, _} = graphdb_attr:start_link(),
 	%% All seeding workers are up: boot like production from here on
 	ok = graphdb_test_boot:flip(),

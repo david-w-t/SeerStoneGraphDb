@@ -697,7 +697,7 @@ q4_outgoing_and_incoming_connections(_Config) ->
     %% create_relationship_attribute/3 atomically creates BOTH directions
     %% in one call and returns {ok, {FwdNref, RevNref}}.
     {ok, {MakesA, MadeByA}} = graphdb_attr:create_relationship_attribute_pair(
-                                  "makes", "made_by", instance),
+                                  "makes", "made_by"),
     ok = graphdb_instance:add_relationship(proj(), Ford, MakesA, Tau, MadeByA),
     Session = graphdb_query:new_session(proj()),
     {ok, R, _Session1} = graphdb_query:execute_query(

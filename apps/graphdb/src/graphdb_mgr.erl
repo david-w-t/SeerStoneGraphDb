@@ -40,6 +40,7 @@
 %% Rev D Date: December 2026 Author: (completion of Dallas Noyes's design)
 %% create_attribute/3 creates under the parent it is given; it used the
 %% parent only to choose the type and always filed under the default.
+%% A relationship takes reciprocal_name or nothing; target_kind is gone.
 %%---------------------------------------------------------------------
 -module(graphdb_mgr).
 -behaviour(gen_server).
@@ -1316,13 +1317,13 @@ rebuild_one(NodesTab, RelTab, Nref) ->
 %%     create_literal_attribute/3 with Type = maps:get(type, AVPs, string)
 %%
 %%   Relationships (8):
-%%     If AVPs contains both reciprocal_name and target_kind:
-%%       create_relationship_attribute_pair/4
+%%     AVPs = #{reciprocal_name => R}:
+%%       create_relationship_attribute_pair/3
 %%         -> {ok, {FwdNref, RevNref}} -- the forward nref is returned
-%%     If AVPs contains neither (relationship-type grouping):
+%%     AVPs = #{} (relationship-type grouping):
 %%       create_relationship_type/2 -> {ok, Nref}
-%%     Otherwise:
-%%       {error, {missing_avps, [reciprocal_name, target_kind]}}
+%%     Any other key:
+%%       {error, {unknown_avps, Keys}}
 %%
 %%   Anything else:
 %%     {error, {unknown_attribute_parent, ParentNref}}
@@ -1346,16 +1347,15 @@ do_create_attribute(Name, ParentNref, AVPs) ->
 	end.
 
 create_relationship(Name, ParentNref, AVPs) ->
-	case {maps:find(reciprocal_name, AVPs), maps:find(target_kind, AVPs)} of
-		{{ok, RecipName}, {ok, TargetKind}} ->
+	case {maps:keys(maps:remove(reciprocal_name, AVPs)), AVPs} of
+		{[], #{reciprocal_name := RecipName}} ->
 			case graphdb_attr:create_relationship_attribute_pair(Name,
-					RecipName, TargetKind, ParentNref) of
+					RecipName, ParentNref) of
 				{ok, {FwdNref, _RevNref}} -> {ok, FwdNref};
 				{error, _} = Err          -> Err
 			end;
-		{error, error} ->
-			%% Neither key present -- treat as relationship-type grouping
+		{[], _} ->
 			graphdb_attr:create_relationship_type(Name, ParentNref);
-		_ ->
-			{error, {missing_avps, [reciprocal_name, target_kind]}}
+		{Unknown, _} ->
+			{error, {unknown_avps, Unknown}}
 	end.

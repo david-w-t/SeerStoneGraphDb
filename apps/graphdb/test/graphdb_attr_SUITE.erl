@@ -80,7 +80,6 @@
 	create_literal_attribute_under_custom_parent/1,
 	create_relationship_attribute_pair/1,
 	create_relationship_attribute_pair_atomic/1,
-	create_relationship_attribute_rejects_bad_kind/1,
 	create_relationship_attribute_pair_under_parent/1,
 	create_relationship_attribute_pair_bad_parent/1,
 	create_relationship_type_basic/1,
@@ -92,6 +91,8 @@
 	instance_literals_survives_restart/1,
 	pair_is_stamped/1,
 	type_is_not_stamped/1,
+	pair_third_argument_is_the_parent/1,
+	target_kind_is_gone/1,
 	bootstrap_labels_stamped/1,
 	attr_restart_after_flip/1,
 	blocked_parents_write_nothing/1,
@@ -155,7 +156,6 @@ groups() ->
 			create_literal_attribute_under_custom_parent,
 			create_relationship_attribute_pair,
 			create_relationship_attribute_pair_atomic,
-			create_relationship_attribute_rejects_bad_kind,
 			create_relationship_attribute_pair_under_parent,
 			create_relationship_attribute_pair_bad_parent,
 			create_relationship_type_basic,
@@ -167,6 +167,8 @@ groups() ->
 			instance_literals_survives_restart,
 			pair_is_stamped,
 			type_is_not_stamped,
+			pair_third_argument_is_the_parent,
+			target_kind_is_gone,
 			bootstrap_labels_stamped,
 			attr_restart_after_flip,
 			blocked_parents_write_nothing,
@@ -302,7 +304,7 @@ verify_cache_invariant(TC) ->
 %%=============================================================================
 
 %%-----------------------------------------------------------------------------
-%% On first startup, graphdb_attr seeds literal_type, target_kind,
+%% On first startup, graphdb_attr seeds literal_type,
 %% relationship_avp, and attribute_type under the Literals subtree
 %% (nref 7).
 %%-----------------------------------------------------------------------------
@@ -311,21 +313,19 @@ seeds_created_on_first_start(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	{ok, #{attribute_literals_group := AttrLitNref,
 	       literal_type             := Lt,
-	       target_kind              := Tk,
 	       relationship_avp         := Ra,
 	       attribute_type           := At}} = graphdb_attr:seeded_nrefs(),
 	?assert(is_integer(Lt)),
-	?assert(is_integer(Tk)),
 	?assert(is_integer(Ra)),
 	?assert(is_integer(At)),
 	%% All four are distinct
-	?assertEqual(4, length(lists:usort([Lt, Tk, Ra, At]))),
+	?assertEqual(3, length(lists:usort([Lt, Ra, At]))),
 	%% Each is an attribute node whose parent is the Attribute Literals sub-group
 	lists:foreach(fun(N) ->
 		{ok, Node} = graphdb_attr:get_attribute(N),
 		?assertEqual(attribute, Node#node.kind),
 		?assertEqual([AttrLitNref], Node#node.parents)
-	end, [Lt, Tk, Ra, At]).
+	end, [Lt, Ra, At]).
 
 %%-----------------------------------------------------------------------------
 %% Restarting graphdb_attr must detect existing seeds and NOT create
@@ -352,10 +352,9 @@ seeds_idempotent_on_restart(_Config) ->
 seeded_nrefs_are_above_floor(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
-	{ok, #{literal_type := Lt, target_kind := Tk, relationship_avp := Ra,
+	{ok, #{literal_type := Lt, relationship_avp := Ra,
 			attribute_type := At}} = graphdb_attr:seeded_nrefs(),
 	?assert(Lt > ?NREF_ENGLISH andalso Lt < ?NREF_START),
-	?assert(Tk > ?NREF_ENGLISH andalso Tk < ?NREF_START),
 	?assert(Ra > ?NREF_ENGLISH andalso Ra < ?NREF_START),
 	?assert(At > ?NREF_ENGLISH andalso At < ?NREF_START).
 
@@ -428,7 +427,7 @@ seeds_instance_literals_group(_Config) ->
 	?assertEqual({ok, IL}, graphdb_seeds:nref(instance_literals_group)).
 
 %%-----------------------------------------------------------------------------
-%% After Task 2, literal_type, target_kind, relationship_avp, and
+%% After Task 2, literal_type, relationship_avp, and
 %% attribute_type must all report the Attribute Literals sub-group as
 %% their direct parent (not nref 7 directly).
 %%-----------------------------------------------------------------------------
@@ -437,7 +436,6 @@ attr_literal_seeds_parented_under_subgroup(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	{ok, #{attribute_literals_group := AttrLitNref,
 	       literal_type             := Lt,
-	       target_kind              := Tk,
 	       relationship_avp         := Ra,
 	       attribute_type           := At}} = graphdb_attr:seeded_nrefs(),
 	lists:foreach(
@@ -445,7 +443,7 @@ attr_literal_seeds_parented_under_subgroup(_Config) ->
 			{ok, Node} = graphdb_attr:get_attribute(Nref),
 			?assertEqual([AttrLitNref], Node#node.parents)
 		end,
-		[Lt, Tk, Ra, At]).
+		[Lt, Ra, At]).
 
 
 %%-----------------------------------------------------------------------------
@@ -523,15 +521,14 @@ create_literal_attribute_stores_type(_Config) ->
 
 %%-----------------------------------------------------------------------------
 %% create_relationship_attribute writes two arc label nodes, each
-%% with a target_kind AVP; they share the same parent and have
+%% paired with the other; they share the same parent and have
 %% distinct nrefs.
 %%-----------------------------------------------------------------------------
 create_relationship_attribute_pair(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
-	{ok, #{target_kind := Tk}} = graphdb_attr:seeded_nrefs(),
 	{ok, {FwdNref, RevNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy", class),
+		graphdb_attr:create_relationship_attribute_pair("Makes", "MadeBy"),
 	?assertNotEqual(FwdNref, RevNref),
 
 	{ok, Fwd} = graphdb_attr:get_attribute(FwdNref),
@@ -541,10 +538,6 @@ create_relationship_attribute_pair(_Config) ->
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "Makes"},
 		Fwd#node.attribute_value_pairs)),
 	?assert(lists:member(#{attribute => ?NAME_ATTR_ATTRIBUTE, value => "MadeBy"},
-		Rev#node.attribute_value_pairs)),
-	?assert(lists:member(#{attribute => Tk, value => class},
-		Fwd#node.attribute_value_pairs)),
-	?assert(lists:member(#{attribute => Tk, value => class},
 		Rev#node.attribute_value_pairs)).
 
 %%-----------------------------------------------------------------------------
@@ -559,7 +552,7 @@ create_relationship_attribute_pair_atomic(_Config) ->
 	NodesBefore = mnesia:table_info(nodes, size),
 	RelsBefore  = mnesia:table_info(relationships, size),
 	{ok, {FwdNref, RevNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Owns", "OwnedBy", instance),
+		graphdb_attr:create_relationship_attribute_pair("Owns", "OwnedBy"),
 	?assertEqual(NodesBefore + 2, mnesia:table_info(nodes, size)),
 	?assertEqual(RelsBefore  + 4, mnesia:table_info(relationships, size)),
 
@@ -582,16 +575,6 @@ create_relationship_attribute_pair_atomic(_Config) ->
 	?assertEqual(taxonomy, (hd(FwdInbound))#relationship.kind).
 
 %%-----------------------------------------------------------------------------
-%% create_relationship_attribute rejects invalid target_kind atoms
-%% before touching Mnesia.
-%%-----------------------------------------------------------------------------
-create_relationship_attribute_rejects_bad_kind(_Config) ->
-	{ok, _} = graphdb_attr:start_link(),
-	ok = graphdb_test_boot:flip(),
-	?assertEqual({error, {invalid_target_kind, bogus}},
-		graphdb_attr:create_relationship_attribute_pair("X", "Y", bogus)).
-
-%%-----------------------------------------------------------------------------
 %% create_relationship_attribute_pair/4 files both arc-label nodes under
 %% an explicit parent (here Instance Relationships, nref 16).
 %%-----------------------------------------------------------------------------
@@ -600,8 +583,7 @@ create_relationship_attribute_pair_under_parent(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	NodesBefore = mnesia:table_info(nodes, size),
 	{ok, {FwdNref, RevNref}} =
-		graphdb_attr:create_relationship_attribute_pair("AppliesTo", "AppliedBy",
-			instance, ?NREF_INST_REL_ATTRS),
+		graphdb_attr:create_relationship_attribute_pair("AppliesTo", "AppliedBy", ?NREF_INST_REL_ATTRS),
 	{ok, Fwd} = graphdb_attr:get_attribute(FwdNref),
 	{ok, Rev} = graphdb_attr:get_attribute(RevNref),
 	?assertEqual([?NREF_INST_REL_ATTRS], Fwd#node.parents),
@@ -627,10 +609,10 @@ create_relationship_attribute_pair_bad_parent(_Config) ->
 	NodesBefore = mnesia:table_info(nodes, size),
 	RelsBefore  = mnesia:table_info(relationships, size),
 	?assertMatch({error, {parent_not_found, 99999999}},
-		graphdb_attr:create_relationship_attribute_pair("A", "B", instance,
+		graphdb_attr:create_relationship_attribute_pair("A", "B",
 			99999999)),
 	?assertMatch({error, {parent_not_attribute, category}},
-		graphdb_attr:create_relationship_attribute_pair("A", "B", instance,
+		graphdb_attr:create_relationship_attribute_pair("A", "B",
 			?NREF_ROOT)),
 	?assertEqual(NodesBefore, mnesia:table_info(nodes, size)),
 	?assertEqual(RelsBefore, mnesia:table_info(relationships, size)).
@@ -746,7 +728,7 @@ default_parents(_Config) ->
 	{ok, L} = graphdb_attr:create_literal_attribute("Mass", kilogram),
 	{ok, T} = graphdb_attr:create_relationship_type("Assoc"),
 	{ok, {F, R}} = graphdb_attr:create_relationship_attribute_pair(
-		"Owns", "OwnedBy", instance),
+		"Owns", "OwnedBy"),
 	lists:foreach(fun({Nref, Parent}) ->
 		{ok, Node} = graphdb_attr:get_attribute(Nref),
 		?assertEqual({Nref, [Parent]}, {Nref, Node#node.parents})
@@ -820,8 +802,7 @@ blocked_parents_write_nothing(_Config) ->
 		?assertEqual({error, {parent_not_allowed, relationship, P}},
 			graphdb_attr:create_relationship_type("X", P)),
 		?assertEqual({error, {parent_not_allowed, relationship, P}},
-			graphdb_attr:create_relationship_attribute_pair("X", "Y",
-				instance, P))
+			graphdb_attr:create_relationship_attribute_pair("X", "Y", P))
 	 end || P <- Always ++ [IL, 11, 12]],
 	?assertEqual(Before, Sizes()).
 
@@ -848,7 +829,7 @@ families_14_and_15_warn(_Config) ->
 			next_placement_warning(1000)),
 		%% Below a runtime parent the family is still the seed's.
 		{ok, _} = graphdb_attr:create_relationship_attribute_pair(
-			"F", "R", instance, T),
+			"F", "R", T),
 		?assertEqual(#{names => ["F", "R"], parent => T, family => 15},
 			next_placement_warning(1000)),
 		{ok, _} = graphdb_attr:create_relationship_type("Attr", 14),
@@ -903,7 +884,7 @@ pair_is_stamped(_Config) ->
 	{ok, Type} = graphdb_attr:create_relationship_type("Ownership"),
 	lists:foreach(fun({Parent, Kinds}) ->
 		{ok, {F, R}} = graphdb_attr:create_relationship_attribute_pair(
-			"Owns", "OwnedBy", instance, Parent),
+			"Owns", "OwnedBy", Parent),
 		?assertEqual({Kinds, R}, label_facts(F)),
 		?assertEqual({Kinds, F}, label_facts(R)),
 		?assertEqual({ok, R}, graphdb_seeds:reciprocal(F)),
@@ -917,6 +898,26 @@ type_is_not_stamped(_Config) ->
 	{ok, Type} = graphdb_attr:create_relationship_type("Ownership"),
 	?assertEqual({missing, missing}, label_facts(Type)),
 	?assertEqual(unpaired, graphdb_seeds:reciprocal(Type)).
+
+%% The third argument used to be a node kind; an old call must say so clearly.
+pair_third_argument_is_the_parent(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, {F, _}} =
+		graphdb_attr:create_relationship_attribute_pair("A", "B", 16),
+	{ok, #node{parents = Parents}} = graphdb_attr:get_attribute(F),
+	?assertEqual([16], Parents),
+	?assertEqual({error, {parent_not_found, instance}},
+		graphdb_attr:create_relationship_attribute_pair("A", "B", instance)).
+
+target_kind_is_gone(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, #{attribute_literals_group := AL} = Seeds} =
+		graphdb_attr:seeded_nrefs(),
+	?assertNot(maps:is_key(target_kind, Seeds)),
+	?assertEqual(not_found,
+		graphdb_attr:find_attribute_by_name(AL, "target_kind")).
 
 bootstrap_labels_stamped(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
@@ -1001,11 +1002,11 @@ list_attributes_includes_bootstrap_and_runtime(_Config) ->
 	{ok, Before} = graphdb_attr:list_attributes(),
 	%% Bootstrap has 27 attribute nodes (nrefs 6-31 = 26, plus lang_code);
 	%% seeding adds: Attribute Literals and Instance Literals
-	%% sub-groups (2) + 10 literal attrs
-	%% (literal_type, target_kind, relationship_avp, attribute_type,
+	%% sub-groups (2) + 9 literal attrs
+	%% (literal_type, relationship_avp, attribute_type,
 	%% instantiable, retired, remote_project, remote_nref, source_kind,
-	%% reciprocal_attribute) = 12 total
-	?assertEqual(27 + 12, length(Before)),
+	%% reciprocal_attribute) = 11 total
+	?assertEqual(27 + 11, length(Before)),
 
 	{ok, _} = graphdb_attr:create_name_attribute("One"),
 	{ok, _} = graphdb_attr:create_name_attribute("Two"),
@@ -1027,7 +1028,7 @@ list_relationship_types_includes_buckets(_Config) ->
 	{ok, NewType} = graphdb_attr:create_relationship_type("Custom"),
 	{ok, Nested} = graphdb_attr:create_relationship_type("Nested", NewType),
 	{ok, {_, _}} = graphdb_attr:create_relationship_attribute_pair(
-		"Owns", "OwnedBy", instance, NewType),
+		"Owns", "OwnedBy", NewType),
 	{ok, After} = graphdb_attr:list_relationship_types(),
 	AfterNrefs = lists:sort([N#node.nref || N <- After]),
 	?assertEqual([13, 14, 15, 16, NewType, Nested], AfterNrefs).
@@ -1091,8 +1092,7 @@ create_relationship_stamps_attribute_type(_Config) ->
 	ok = graphdb_test_boot:flip(),
 	{ok, #{attribute_type := At}} = graphdb_attr:seeded_nrefs(),
 	{ok, {FwdNref, RevNref}} =
-		graphdb_attr:create_relationship_attribute_pair("Drives", "DrivenBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("Drives", "DrivenBy"),
 	{ok, Fwd} = graphdb_attr:get_attribute(FwdNref),
 	{ok, Rev} = graphdb_attr:get_attribute(RevNref),
 	?assert(lists:member(#{attribute => At, value => relationship},
@@ -1123,8 +1123,7 @@ attribute_type_of_returns_kind(_Config) ->
 	{ok, NameNref} = graphdb_attr:create_name_attribute("AnyName"),
 	{ok, LitNref}  = graphdb_attr:create_literal_attribute("Mass", grams),
 	{ok, {FwdNref, _}} =
-		graphdb_attr:create_relationship_attribute_pair("Owns", "OwnedBy",
-			instance),
+		graphdb_attr:create_relationship_attribute_pair("Owns", "OwnedBy"),
 	{ok, BucketNref} = graphdb_attr:create_relationship_type("Custodial"),
 
 	?assertEqual({ok, name},         graphdb_attr:attribute_type_of(NameNref)),

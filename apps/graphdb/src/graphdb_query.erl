@@ -388,7 +388,7 @@ dispatch(_Query, Session) ->
 %% in this module is a bare-nref, no-characterization-context read
 %% (#q_get_node{}, #q_describe{}, #q_find_path{}'s endpoints, and every
 %% arc-discovered nref during BFS/#q_instances_of{} traversal) -- the
-%% query language's records carry no target_kind/characterization
+%% query language's records carry no target kind/characterization
 %% alongside the nref, unlike graphdb_instance's connection-arc
 %% primitives, so this can't reuse graphdb_ns:target_namespace/2
 %% directly (it needs a TargetKind this module never has in hand).

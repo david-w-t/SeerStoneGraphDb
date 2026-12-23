@@ -410,7 +410,7 @@ init([]) ->
 		NamePatternAttr= ensure_seed("name_pattern",          RuleLitGrp),
 		{AppliesTo, AppliedBy} =
 			ensure_rel_attr_pair("applies_to", "applied_by",
-								 instance, ?NREF_INST_REL_ATTRS),
+								 ?NREF_INST_REL_ATTRS),
 		InstAttr = instantiable_marker_nref(),
 		RuleNref = ensure_meta_class("Rule", ?NREF_CLASSES,
 					   [#{attribute => InstAttr, value => false}]),
@@ -615,10 +615,10 @@ ensure_seed(Name, ParentNref) ->
 			end
 	end.
 
-%% ensure_rel_attr_pair/4 -> {AppliesToNref, AppliedByNref}
+%% ensure_rel_attr_pair/3 -> {AppliesToNref, AppliedByNref}
 %% Find-first on the forward name; otherwise create the reciprocal pair
 %% via the public graphdb_attr API.
-ensure_rel_attr_pair(Name, RecipName, TargetKind, ParentNref) ->
+ensure_rel_attr_pair(Name, RecipName, ParentNref) ->
 	case graphdb_attr:find_attribute_by_name(ParentNref, Name) of
 		{ok, FwdNref} ->
 			{ok, RevNref} = graphdb_attr:find_attribute_by_name(ParentNref,
@@ -626,7 +626,7 @@ ensure_rel_attr_pair(Name, RecipName, TargetKind, ParentNref) ->
 			{FwdNref, RevNref};
 		not_found ->
 			case graphdb_attr:create_relationship_attribute_pair(
-					 Name, RecipName, TargetKind, ParentNref) of
+					 Name, RecipName, ParentNref) of
 				{ok, {FwdNref, RevNref}} -> {FwdNref, RevNref};
 				{error, Reason}          -> throw({error, Reason})
 			end
