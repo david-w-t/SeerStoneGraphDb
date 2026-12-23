@@ -54,6 +54,10 @@
 	anchor_survives_a_parent_cycle/1,
 	placement_table/1,
 	attribute_type_by_subtree/1,
+	label_source_kinds/1,
+	label_reciprocals/1,
+	family_of_nested_types/1,
+	family_without_cache/1,
 	app_start_loads_seed_cache/1,
 	app_restart_on_fresh_dir_reloads_seed_cache/1
 ]).
@@ -62,7 +66,8 @@ suite() ->
 	[{timetrap, {seconds, 60}}].
 
 all() ->
-	[{group, cache}, {group, placement}, {group, app_boot}].
+	[{group, cache}, {group, placement}, {group, labels},
+		{group, app_boot}].
 
 groups() ->
 	[
@@ -87,6 +92,12 @@ groups() ->
 			anchor_survives_a_parent_cycle,
 			placement_table,
 			attribute_type_by_subtree
+		]},
+		{labels, [], [
+			label_source_kinds,
+			label_reciprocals,
+			family_of_nested_types,
+			family_without_cache
 		]},
 		{app_boot, [], [
 			app_start_loads_seed_cache,
@@ -380,6 +391,58 @@ attribute_type_by_subtree(_Config) ->
 	?assertEqual(none, graphdb_seeds:attribute_type(2)),
 	?assertEqual(none, graphdb_seeds:attribute_type(?NREF_ENGLISH)),
 	?assertEqual(none, graphdb_seeds:attribute_type(99999999)).
+
+%%-----------------------------------------------------------------------------
+%% Label facts (relationship label pairs, Piece C)
+%%-----------------------------------------------------------------------------
+label_source_kinds(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, AppliesTo} = graphdb_seeds:nref(applies_to),
+	{ok, AppliedBy} = graphdb_seeds:nref(applied_by),
+	Expected = [
+		{21, [category, instance]},  {22, [category]},
+		{23, [attribute]},           {24, [attribute, category]},
+		{25, [class, template]},     {26, [class, category]},
+		{27, [instance]},            {28, [instance, category]},
+		{29, [instance]},            {30, [class]},
+		{AppliesTo, [class]},        {AppliedBy, [instance]},
+		{31, []}, {8, []}, {12, []}, {99999999, []}],
+	?assertEqual(Expected,
+		[{N, graphdb_seeds:source_kinds(N)} || {N, _} <- Expected]).
+
+label_reciprocals(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, AppliesTo} = graphdb_seeds:nref(applies_to),
+	{ok, AppliedBy} = graphdb_seeds:nref(applied_by),
+	lists:foreach(fun({A, B}) ->
+		?assertEqual({ok, B}, graphdb_seeds:reciprocal(A)),
+		?assertEqual({ok, A}, graphdb_seeds:reciprocal(B))
+	end, [{21, 22}, {23, 24}, {25, 26}, {27, 28}, {29, 30},
+		{AppliesTo, AppliedBy}]),
+	[?assertEqual({N, unpaired}, {N, graphdb_seeds:reciprocal(N)})
+		|| N <- [31, 16, 12, 99999999, foo]].
+
+family_of_nested_types(_Config) ->
+	ok = graphdb_seeds:load(),
+	lists:foreach(fun({Family, Kinds}) ->
+		{ok, A} = graphdb_attr:create_relationship_type("FamA", Family),
+		{ok, B} = graphdb_attr:create_relationship_type("FamB", A),
+		?assertEqual(Family, graphdb_seeds:family(B)),
+		?assertEqual(Kinds, graphdb_seeds:source_kinds(B)),
+		?assertEqual({atomic, Kinds},
+			mnesia:transaction(fun() -> graphdb_seeds:source_kinds(B) end))
+	end, [{16, [instance]}, {15, [class]}, {14, [attribute]}]),
+	?assertEqual(16, graphdb_seeds:family(31)),
+	[?assertEqual({N, none}, {N, graphdb_seeds:family(N)})
+		|| N <- [8, 12, 2, 99999999, foo]].
+
+%% Family needs no cache: labels are also created in the permanent phase.
+family_without_cache(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, A} = graphdb_attr:create_relationship_type("FamN", 16),
+	ok = graphdb_seeds:erase(),
+	?assertEqual(16, graphdb_seeds:family(16)),
+	?assertEqual(16, graphdb_seeds:family(A)).
 
 load_rejects_worker_started_after_flip(_Config) ->
 	{ok, _} = graphdb_language:start_link(),

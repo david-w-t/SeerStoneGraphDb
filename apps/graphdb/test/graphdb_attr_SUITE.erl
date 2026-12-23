@@ -70,6 +70,7 @@
 	template_avp_marker_idempotent/1,
 	seeds_attribute_literals_subgroup/1,
 	seeds_instance_literals_group/1,
+	seeds_label_fact_attributes/1,
 	attr_literal_seeds_parented_under_subgroup/1,
 	seeds_instantiable_marker/1,
 	seeds_retired_marker/1,
@@ -139,6 +140,7 @@ groups() ->
 			template_avp_marker_idempotent,
 			seeds_attribute_literals_subgroup,
 			seeds_instance_literals_group,
+			seeds_label_fact_attributes,
 			attr_literal_seeds_parented_under_subgroup,
 			seeds_instantiable_marker,
 			seeds_retired_marker
@@ -747,6 +749,19 @@ default_parents(_Config) ->
 %% A restart after the flip finds the same Instance Literals group; it does
 %% not seed another one.
 %%-----------------------------------------------------------------------------
+seeds_label_fact_attributes(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, #{attribute_literals_group := AL} = Seeds} =
+		graphdb_attr:seeded_nrefs(),
+	lists:foreach(fun(Key) ->
+		Nref = maps:get(Key, Seeds),
+		?assert(Nref > ?NREF_ENGLISH andalso Nref < ?NREF_START),
+		{ok, Node} = graphdb_attr:get_attribute(Nref),
+		?assertEqual([AL], Node#node.parents),
+		?assertEqual({ok, Nref}, graphdb_seeds:nref(Key))
+	end, [source_kind, reciprocal_attribute]).
+
 instance_literals_survives_restart(_Config) ->
 	{ok, _} = graphdb_attr:start_link(),
 	ok = graphdb_test_boot:flip(),
@@ -914,10 +929,11 @@ list_attributes_includes_bootstrap_and_runtime(_Config) ->
 	{ok, Before} = graphdb_attr:list_attributes(),
 	%% Bootstrap has 27 attribute nodes (nrefs 6-31 = 26, plus lang_code);
 	%% seeding adds: Attribute Literals and Instance Literals
-	%% sub-groups (2) + 8 literal attrs
+	%% sub-groups (2) + 10 literal attrs
 	%% (literal_type, target_kind, relationship_avp, attribute_type,
-	%% instantiable, retired, remote_project, remote_nref) = 10 total
-	?assertEqual(27 + 10, length(Before)),
+	%% instantiable, retired, remote_project, remote_nref, source_kind,
+	%% reciprocal_attribute) = 12 total
+	?assertEqual(27 + 12, length(Before)),
 
 	{ok, _} = graphdb_attr:create_name_attribute("One"),
 	{ok, _} = graphdb_attr:create_name_attribute("Two"),

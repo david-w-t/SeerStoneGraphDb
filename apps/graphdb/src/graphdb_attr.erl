@@ -54,6 +54,9 @@
 %% runtime phase every creator is gated by the parent's seed group and
 %% answers {parent_not_allowed, AttrType, ParentNref} outside it.
 %%---------------------------------------------------------------------
+%% Rev D Date: December 2026 Author: (completion of Dallas Noyes's design)
+%% Relationship label pairs: seeds source_kind and reciprocal_attribute.
+%%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
 
@@ -123,7 +126,9 @@
 	instantiable_nref,				%% integer() -- seeded marker literal attribute
 	retired_nref,					%% integer() -- seeded `retired` lifecycle marker
 	remote_project_nref,			%% integer() -- seeded `remote_project` proxy literal
-	remote_nref_nref				%% integer() -- seeded `remote_nref` proxy literal
+	remote_nref_nref,				%% integer() -- seeded `remote_nref` proxy literal
+	source_kind_nref,				%% integer() -- seeded label-fact literal
+	reciprocal_attribute_nref		%% integer() -- seeded label-fact literal
 }).
 
 
@@ -326,7 +331,12 @@ attribute_type_of(Nref) ->
 %%                          target_kind              => integer(),
 %%                          relationship_avp         => integer(),
 %%                          attribute_type           => integer(),
-%%                          instantiable             => integer()}}
+%%                          instantiable             => integer(),
+%%                          retired                  => integer(),
+%%                          remote_project           => integer(),
+%%                          remote_nref              => integer(),
+%%                          source_kind              => integer(),
+%%                          reciprocal_attribute     => integer()}}
 %%
 %% Returns the nrefs of the Attribute Literals and Instance Literals
 %% sub-groups and the seeded runtime literal attributes.  Primarily intended for other
@@ -375,7 +385,10 @@ init([]) ->
 			instantiable_nref     = ensure_seed("instantiable", AttrLitNref),
 			retired_nref          = ensure_seed("retired", AttrLitNref),
 			remote_project_nref   = ensure_seed("remote_project", AttrLitNref),
-			remote_nref_nref      = ensure_seed("remote_nref", AttrLitNref)
+			remote_nref_nref      = ensure_seed("remote_nref", AttrLitNref),
+			source_kind_nref      = ensure_seed("source_kind", AttrLitNref),
+			reciprocal_attribute_nref =
+				ensure_seed("reciprocal_attribute", AttrLitNref)
 		},
 		ok = ensure_template_avp_marker(State#state.relationship_avp_nref),
 		ok = retro_stamp_bootstrap_attribute_types(
@@ -383,13 +396,15 @@ init([]) ->
 		logger:info("graphdb_attr: started (attribute_literals_group=~p, "
 			"instance_literals_group=~p, literal_type=~p, target_kind=~p, relationship_avp=~p, "
 			"attribute_type=~p, instantiable=~p, retired=~p, "
-			"remote_project=~p, remote_nref=~p)",
+			"remote_project=~p, remote_nref=~p, source_kind=~p, "
+			"reciprocal_attribute=~p)",
 			[AttrLitNref, State#state.instance_literals_group_nref,
 			 State#state.literal_type_nref,
 			 State#state.target_kind_nref, State#state.relationship_avp_nref,
 			 State#state.attribute_type_nref, State#state.instantiable_nref,
 			 State#state.retired_nref, State#state.remote_project_nref,
-			 State#state.remote_nref_nref]),
+			 State#state.remote_nref_nref, State#state.source_kind_nref,
+			 State#state.reciprocal_attribute_nref]),
 		{ok, State}
 	catch
 		throw:{error, Reason} ->
@@ -456,7 +471,9 @@ handle_call(seeded_nrefs, _From, State) ->
 		instantiable     => State#state.instantiable_nref,
 		retired          => State#state.retired_nref,
 		remote_project   => State#state.remote_project_nref,
-		remote_nref      => State#state.remote_nref_nref
+		remote_nref      => State#state.remote_nref_nref,
+		source_kind      => State#state.source_kind_nref,
+		reciprocal_attribute => State#state.reciprocal_attribute_nref
 	}},
 	{reply, Reply, State};
 
