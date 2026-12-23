@@ -55,7 +55,8 @@
 %% answers {parent_not_allowed, AttrType, ParentNref} outside it.
 %%---------------------------------------------------------------------
 %% Rev D Date: December 2026 Author: (completion of Dallas Noyes's design)
-%% Relationship label pairs: seeds source_kind and reciprocal_attribute.
+%% Relationship label pairs: seeds source_kind and reciprocal_attribute,
+%% and stamps both on every arc label, seed or runtime.
 %%---------------------------------------------------------------------
 -module(graphdb_attr).
 -behaviour(gen_server).
@@ -393,6 +394,7 @@ init([]) ->
 		ok = ensure_template_avp_marker(State#state.relationship_avp_nref),
 		ok = retro_stamp_bootstrap_attribute_types(
 			State#state.attribute_type_nref),
+		ok = stamp_seed_labels(State),
 		logger:info("graphdb_attr: started (attribute_literals_group=~p, "
 			"instance_literals_group=~p, literal_type=~p, target_kind=~p, relationship_avp=~p, "
 			"attribute_type=~p, instantiable=~p, retired=~p, "
@@ -435,10 +437,15 @@ handle_call({create_relationship_attribute_pair, Name, ReciprocalName,
 	Reply = case check_parent(relationship, ParentNref,
 			[Name, ReciprocalName]) of
 		ok ->
-			Extra = [#{attribute => TkAttr, value => TargetKind},
-					 attr_type_avp(relationship, State)],
-			do_create_relationship_attribute_pair(Name, ReciprocalName, Extra,
-				ParentNref);
+			case pair_kinds(Name, ReciprocalName, ParentNref) of
+				{ok, Kinds} ->
+					Extra = [#{attribute => TkAttr, value => TargetKind},
+							 attr_type_avp(relationship, State)],
+					do_create_relationship_attribute_pair(Name, ReciprocalName,
+						Extra, Kinds, ParentNref, State);
+				{error, _} = Err ->
+					Err
+			end;
 		{error, _} = Err ->
 			Err
 	end,
@@ -672,24 +679,26 @@ check_type_args(AttrType, _TypeArgs) ->
 
 %%-----------------------------------------------------------------------------
 %% do_create_relationship_attribute_pair(FwdName, RevName, ExtraAVPs,
-%%                                        ParentNref) ->
+%%         {FwdKinds, RevKinds}, ParentNref, State) ->
 %%     {ok, {FwdNref, RevNref}} | {error, term()}
 %%
 %% Atomically creates a reciprocal pair of arc-label attribute nodes
 %% under ParentNref.  Both nodes plus all four taxonomy arc rows
 %% (parent->child + child->parent for each direction) are written
 %% inside a single Mnesia transaction so a mid-pair abort cannot leave
-%% the database with an orphan half-pair.
+%% the database with an orphan half-pair.  Each node records its own
+%% source kinds and the other node's nref.
 %%-----------------------------------------------------------------------------
-do_create_relationship_attribute_pair(FwdName, RevName, ExtraAVPs, ParentNref) ->
+do_create_relationship_attribute_pair(FwdName, RevName, ExtraAVPs,
+		{FwdKinds, RevKinds}, ParentNref, State) ->
 	FwdNref = graphdb_nref:get_next(),
 	RevNref = graphdb_nref:get_next(),
 	{Id1, Id2} = rel_id_server:get_id_pair(),
 	{Id3, Id4} = rel_id_server:get_id_pair(),
 	FwdAVPs = [#{attribute => ?NAME_ATTR_ATTRIBUTE, value => FwdName}
-		| ExtraAVPs],
+		| ExtraAVPs] ++ label_avps(FwdKinds, RevNref, State),
 	RevAVPs = [#{attribute => ?NAME_ATTR_ATTRIBUTE, value => RevName}
-		| ExtraAVPs],
+		| ExtraAVPs] ++ label_avps(RevKinds, FwdNref, State),
 	FwdNode = #node{
 		nref = FwdNref,
 		kind = attribute,
@@ -734,6 +743,33 @@ do_create_relationship_attribute_pair(FwdName, RevName, ExtraAVPs, ParentNref) -
 		{ok, ok}         -> {ok, {FwdNref, RevNref}};
 		{error, _} = Err -> Err
 	end.
+
+
+%%-----------------------------------------------------------------------------
+%% pair_kinds(Name, ReciprocalName, ParentNref) ->
+%%     {ok, {SourceKinds, RecipSourceKinds}} | {error, term()}
+%%
+%% The source_kind values for a new pair.  A pair graphdb_seeds:seed_pairs/0
+%% lists takes the listed kinds while seeds are being created (the
+%% permanent phase); every other pair takes its family's kind at both ends.
+%%-----------------------------------------------------------------------------
+pair_kinds(Name, ReciprocalName, ParentNref) ->
+	Listed = [{Kinds, RecipKinds}
+		|| {Label, Kinds, Recip, RecipKinds} <- graphdb_seeds:seed_pairs(),
+		   graphdb_nref:phase() =:= permanent,
+		   atom_to_list(Label) =:= Name,
+		   atom_to_list(Recip) =:= ReciprocalName],
+	case {Listed, graphdb_seeds:source_kinds(ParentNref)} of
+		{[Kinds], _} -> {ok, Kinds};
+		{[], []}     -> {error, {no_label_family, ParentNref}};
+		{[], Kinds}  -> {ok, {Kinds, Kinds}}
+	end.
+
+%% label_avps(SourceKinds, ReciprocalNref, State) -> [AVP]
+label_avps(SourceKinds, ReciprocalNref, State) ->
+	[#{attribute => State#state.source_kind_nref, value => SourceKinds},
+	 #{attribute => State#state.reciprocal_attribute_nref,
+	   value => ReciprocalNref}].
 
 
 %%-----------------------------------------------------------------------------
@@ -1019,6 +1055,50 @@ classify_attribute_node(Nref, Visited) ->
 					classify_attribute_node(P, [Nref | Visited]);
 				[]                         -> undefined
 			end
+	end.
+
+
+%%-----------------------------------------------------------------------------
+%% stamp_seed_labels(State) -> ok
+%%
+%% Stamps source_kind and reciprocal_attribute on the bootstrap arc labels
+%% (21-30) from graphdb_seeds:seed_pairs/0, adding only an AVP that is
+%% missing.  applies_to / applied_by are not bootstrap labels; pair creation
+%% stamps them.  graphdb_seeds:load/0 checks the values.
+%%-----------------------------------------------------------------------------
+stamp_seed_labels(State) ->
+	Scaffold = maps:from_list(
+		[{A, N} || {A, N, _Kind, _Name} <- graphdb_nrefs:scaffold_spec()]),
+	Labels = lists:append(
+		[[{A, label_avps(AK, B, State)}, {B, label_avps(BK, A, State)}]
+			|| {LA, AK, LB, BK} <- graphdb_seeds:seed_pairs(),
+			   {ok, A} <- [maps:find(LA, Scaffold)],
+			   {ok, B} <- [maps:find(LB, Scaffold)]]),
+	Txn = fun() ->
+		lists:foreach(fun({Nref, AVPs}) -> add_missing_avps(Nref, AVPs) end,
+			Labels)
+	end,
+	case graphdb_mgr:transaction(Txn) of
+		{ok, ok}        -> ok;
+		{error, Reason} -> throw({error, Reason})
+	end.
+
+%% Runs inside a transaction.
+add_missing_avps(Nref, NewAVPs) ->
+	case mnesia:read(nodes, Nref) of
+		[#node{attribute_value_pairs = AVPs} = Node] ->
+			Have = [A || #{attribute := A} <- AVPs],
+			case [M || #{attribute := A} = M <- NewAVPs,
+					not lists:member(A, Have)] of
+				[] ->
+					ok;
+				Missing ->
+					seed_guard(Nref),
+					ok = mnesia:write(nodes,
+						Node#node{attribute_value_pairs = AVPs ++ Missing}, write)
+			end;
+		[] ->
+			mnesia:abort({seed_label_missing, Nref})
 	end.
 
 

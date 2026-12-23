@@ -58,6 +58,9 @@
 	label_reciprocals/1,
 	family_of_nested_types/1,
 	family_without_cache/1,
+	applies_to_pair_stamped/1,
+	load_rejects_unstamped_label/1,
+	load_rejects_wrong_reciprocal/1,
 	app_start_loads_seed_cache/1,
 	app_restart_on_fresh_dir_reloads_seed_cache/1
 ]).
@@ -97,7 +100,10 @@ groups() ->
 			label_source_kinds,
 			label_reciprocals,
 			family_of_nested_types,
-			family_without_cache
+			family_without_cache,
+			applies_to_pair_stamped,
+			load_rejects_unstamped_label,
+			load_rejects_wrong_reciprocal
 		]},
 		{app_boot, [], [
 			app_start_loads_seed_cache,
@@ -443,6 +449,49 @@ family_without_cache(_Config) ->
 	ok = graphdb_seeds:erase(),
 	?assertEqual(16, graphdb_seeds:family(16)),
 	?assertEqual(16, graphdb_seeds:family(A)).
+
+applies_to_pair_stamped(_Config) ->
+	ok = graphdb_seeds:load(),
+	{ok, AppliesTo} = graphdb_seeds:nref(applies_to),
+	{ok, AppliedBy} = graphdb_seeds:nref(applied_by),
+	?assertEqual([class], stamped(AppliesTo, source_kind)),
+	?assertEqual(AppliedBy, stamped(AppliesTo, reciprocal_attribute)),
+	?assertEqual([instance], stamped(AppliedBy, source_kind)),
+	?assertEqual(AppliesTo, stamped(AppliedBy, reciprocal_attribute)).
+
+%% A label without its facts means data from before they existed: the load
+%% must refuse it and cache nothing.
+load_rejects_unstamped_label(_Config) ->
+	{ok, #{source_kind := Sk}} = graphdb_attr:seeded_nrefs(),
+	edit_avps(28, fun(AVPs) ->
+		[M || #{attribute := A} = M <- AVPs, A =/= Sk]
+	end),
+	?assertEqual({error, {seed_label_mismatch, 28, source_kind,
+			[instance, category], missing}},
+		graphdb_seeds:load()),
+	?assertEqual([], graphdb_seeds:all()).
+
+load_rejects_wrong_reciprocal(_Config) ->
+	{ok, #{reciprocal_attribute := Ra}} = graphdb_attr:seeded_nrefs(),
+	edit_avps(28, fun(AVPs) ->
+		[M || #{attribute := A} = M <- AVPs, A =/= Ra]
+			++ [#{attribute => Ra, value => 26}]
+	end),
+	?assertEqual({error, {seed_label_mismatch, 28, reciprocal_attribute,
+			27, 26}},
+		graphdb_seeds:load()),
+	?assertEqual([], graphdb_seeds:all()).
+
+stamped(Nref, Label) ->
+	{ok, Attr} = graphdb_seeds:nref(Label),
+	[#node{attribute_value_pairs = AVPs}] = mnesia:dirty_read(nodes, Nref),
+	[Value] = [V || #{attribute := A, value := V} <- AVPs, A =:= Attr],
+	Value.
+
+edit_avps(Nref, Fun) ->
+	[Node] = mnesia:dirty_read(nodes, Nref),
+	ok = mnesia:dirty_write(nodes, Node#node{
+		attribute_value_pairs = Fun(Node#node.attribute_value_pairs)}).
 
 load_rejects_worker_started_after_flip(_Config) ->
 	{ok, _} = graphdb_language:start_link(),

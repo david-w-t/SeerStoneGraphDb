@@ -90,6 +90,10 @@
 	named_wrappers_take_explicit_parent/1,
 	default_parents/1,
 	instance_literals_survives_restart/1,
+	pair_is_stamped/1,
+	type_is_not_stamped/1,
+	bootstrap_labels_stamped/1,
+	attr_restart_after_flip/1,
 	blocked_parents_write_nothing/1,
 	placement_follows_runtime_parent/1,
 	families_14_and_15_warn/1,
@@ -161,6 +165,10 @@ groups() ->
 			named_wrappers_take_explicit_parent,
 			default_parents,
 			instance_literals_survives_restart,
+			pair_is_stamped,
+			type_is_not_stamped,
+			bootstrap_labels_stamped,
+			attr_restart_after_flip,
 			blocked_parents_write_nothing,
 			placement_follows_runtime_parent,
 			families_14_and_15_warn,
@@ -884,6 +892,70 @@ next_placement_warning(Ms) ->
 	receive {placement_warning, Placement} -> Placement
 	after Ms -> none
 	end.
+
+
+%%-----------------------------------------------------------------------------
+%% Relationship label pairs (Piece C)
+%%-----------------------------------------------------------------------------
+pair_is_stamped(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, Type} = graphdb_attr:create_relationship_type("Ownership"),
+	lists:foreach(fun({Parent, Kinds}) ->
+		{ok, {F, R}} = graphdb_attr:create_relationship_attribute_pair(
+			"Owns", "OwnedBy", instance, Parent),
+		?assertEqual({Kinds, R}, label_facts(F)),
+		?assertEqual({Kinds, F}, label_facts(R)),
+		?assertEqual({ok, R}, graphdb_seeds:reciprocal(F)),
+		?assertEqual({ok, F}, graphdb_seeds:reciprocal(R))
+	end, [{16, [instance]}, {15, [class]}, {14, [attribute]},
+		{Type, [instance]}]).
+
+type_is_not_stamped(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, Type} = graphdb_attr:create_relationship_type("Ownership"),
+	?assertEqual({missing, missing}, label_facts(Type)),
+	?assertEqual(unpaired, graphdb_seeds:reciprocal(Type)).
+
+bootstrap_labels_stamped(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	Expected = [
+		{21, {[category, instance], 22}},  {22, {[category], 21}},
+		{23, {[attribute], 24}},           {24, {[attribute, category], 23}},
+		{25, {[class, template], 26}},     {26, {[class, category], 25}},
+		{27, {[instance], 28}},            {28, {[instance, category], 27}},
+		{29, {[instance], 30}},            {30, {[class], 29}},
+		{31, {missing, missing}}],
+	?assertEqual(Expected, [{N, label_facts(N)} || {N, _} <- Expected]).
+
+%% end_per_testcase also checks that no seed row changed.
+attr_restart_after_flip(_Config) ->
+	{ok, _} = graphdb_attr:start_link(),
+	ok = graphdb_test_boot:flip(),
+	{ok, Before} = graphdb_attr:list_attributes(),
+	{ok, Seeds} = graphdb_attr:seeded_nrefs(),
+	ok = gen_server:stop(graphdb_attr),
+	{ok, _} = graphdb_attr:start_link(),
+	?assertEqual({ok, Seeds}, graphdb_attr:seeded_nrefs()),
+	{ok, After} = graphdb_attr:list_attributes(),
+	?assertEqual(lists:sort(Before), lists:sort(After)).
+
+%% label_facts(Nref) -> {SourceKinds | missing, ReciprocalNref | missing}
+%% As stamped on the stored node.
+label_facts(Nref) ->
+	{ok, #{source_kind := Sk, reciprocal_attribute := Ra}} =
+		graphdb_attr:seeded_nrefs(),
+	{ok, #node{attribute_value_pairs = AVPs}} =
+		graphdb_attr:get_attribute(Nref),
+	Get = fun(Attr) ->
+		case [V || #{attribute := A, value := V} <- AVPs, A =:= Attr] of
+			[V] -> V;
+			[]  -> missing
+		end
+	end,
+	{Get(Sk), Get(Ra)}.
 
 
 %%=============================================================================

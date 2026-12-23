@@ -32,7 +32,7 @@
 %%---------------------------------------------------------------------
 %% Rev PA4 Date: 2026-12-23 Author: David W. Thomas
 %% Relationship label facts: seed_pairs/0, family/1, source_kinds/1 and
-%% reciprocal/1.
+%% reciprocal/1.  load/0 checks the facts stamped on the seed labels.
 %%---------------------------------------------------------------------
 
 -module(graphdb_seeds).
@@ -72,9 +72,12 @@ end)).
 
 %%---------------------------------------------------------------------
 %% load() -> ok | {error, {label_not_seed, Label, Nref}}
+%%              | {error, {seed_label_mismatch, Nref, Attribute,
+%%                         Expected, Actual | missing}}
 %%
-%% Reads every permanent-tier node and every seed label, then stores
-%% both in persistent_term.  Stores nothing on error.
+%% Reads every permanent-tier node and every seed label, checks the facts
+%% stamped on the seed relationship labels against seed_pairs/0, then
+%% stores nodes and labels in persistent_term.  Stores nothing on error.
 %%---------------------------------------------------------------------
 load() ->
 	Rows = mnesia:dirty_select(nodes,
@@ -84,10 +87,49 @@ load() ->
 	case [{L, N} || {L, N} <- maps:to_list(Labels),
 			not maps:is_key(N, Nodes)] of
 		[] ->
-			persistent_term:put(?KEY, #{nodes => Nodes, labels => Labels}),
-			ok;
+			case check_label_facts(Nodes, Labels) of
+				ok ->
+					persistent_term:put(?KEY,
+						#{nodes => Nodes, labels => Labels}),
+					ok;
+				{error, Reason} = Err ->
+					logger:error("graphdb_seeds: a seed relationship label does "
+						"not carry the facts this version expects: ~p.  The data "
+						"directory (~ts) was probably created by an older "
+						"version; seeds are not migrated, so move it aside and "
+						"start again", [Reason, mnesia:system_info(directory)]),
+					Err
+			end;
 		[{Label, Nref} | _] ->
 			{error, {label_not_seed, Label, Nref}}
+	end.
+
+%% check_label_facts(Nodes, Labels) -> ok | {error, {seed_label_mismatch, ...}}
+%% A pair whose worker is not running has no labels and is skipped, as is
+%% everything when graphdb_attr, which owns the two attributes, is not.
+check_label_facts(Nodes, #{source_kind := Sk, reciprocal_attribute := Ra}
+		= Labels) ->
+	Facts = lists:append(
+		[[{A, source_kind, Sk, AK}, {A, reciprocal_attribute, Ra, B},
+		  {B, source_kind, Sk, BK}, {B, reciprocal_attribute, Ra, A}]
+			|| {LA, AK, LB, BK} <- seed_pairs(),
+			   {ok, A} <- [maps:find(LA, Labels)],
+			   {ok, B} <- [maps:find(LB, Labels)]]),
+	first_mismatch(Facts, Nodes);
+check_label_facts(_Nodes, _Labels) ->
+	ok.
+
+first_mismatch([], _Nodes) ->
+	ok;
+first_mismatch([{Nref, Name, Attr, Expected} | Rest], Nodes) ->
+	#node{attribute_value_pairs = AVPs} = maps:get(Nref, Nodes),
+	case [V || #{attribute := A, value := V} <- AVPs, A =:= Attr] of
+		[Expected] ->
+			first_mismatch(Rest, Nodes);
+		[] ->
+			{error, {seed_label_mismatch, Nref, Name, Expected, missing}};
+		[Actual | _] ->
+			{error, {seed_label_mismatch, Nref, Name, Expected, Actual}}
 	end.
 
 %% Merge order: scaffold, attr, language, rules, remote_reference_class.
