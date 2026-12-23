@@ -453,6 +453,9 @@ to touch either attribute: `{reserved_attribute, Nref}`.
 A rule that fails the check when it fires reports
 `{invalid_connection_labels, RuleNref, Reason}`: a mandatory rule stops the
 instance being created, an auto rule leaves it created but not connected.
+Firing also refuses a label retired since the rule was created, with `Reason`
+`{endpoint_retired, Label}`, as `add_relationship` does. A retired target is an
+invalid target: `{endpoint_retired, Target}`.
 
 Labels under 14 and 15 can be created but cannot yet label a connection: both
 ends of a connection must belong to a class, which only instances do.

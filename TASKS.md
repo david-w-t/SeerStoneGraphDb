@@ -621,8 +621,11 @@ Open items from the redesign, tabled until something calls for them:
 
 Found in review of Piece C, all older than it:
 
-- firing a connection rule still uses a label that has been retired, while
-  `add_relationship` refuses it
+- firing a connection rule still used a label that had been retired, while
+  `add_relationship` refused it — IMPLEMENTED (2026-12-23): it is now refused
+  with `{invalid_connection_labels, RuleNref, {endpoint_retired, Label}}`.
+  A retired target instance had the same gap and is now refused with
+  `{endpoint_retired, Target}`
 - a rule's target class, mode and multiplicity can be edited without validation
 - `graphdb_rules:ensure_rel_attr_pair/3` finds `applies_to` by name among nodes
   users can add to; it should prefer the one below `?NREF_START`

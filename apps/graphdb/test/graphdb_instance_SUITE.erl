@@ -215,6 +215,10 @@
 	firing_conn_resolver_avps_stamped/1,
 	firing_conn_mandatory_edited_labels_fail/1,
 	firing_conn_auto_edited_labels_survive/1,
+	firing_conn_mandatory_retired_label_fails/1,
+	firing_conn_auto_retired_label_survives/1,
+	firing_conn_mandatory_retired_target_fails/1,
+	firing_conn_auto_retired_target_survives/1,
 	%% B5 plumbing
 	b5_create_instance_5_accepts_resolvers/1,
 	b5_default_resolver_single_rule_unchanged/1,
@@ -395,6 +399,10 @@ groups() ->
 			firing_conn_resolver_avps_stamped,
 			firing_conn_mandatory_edited_labels_fail,
 			firing_conn_auto_edited_labels_survive,
+			firing_conn_mandatory_retired_label_fails,
+			firing_conn_auto_retired_label_survives,
+			firing_conn_mandatory_retired_target_fails,
+			firing_conn_auto_retired_target_survives,
 			b5_create_instance_5_accepts_resolvers,
 			b5_default_resolver_single_rule_unchanged,
 			b5_firing_same_level_mode_priority,
@@ -2534,6 +2542,80 @@ edited_rule_fixture(Mode) ->
 		 #{attribute => RecipAttr, value => 27}]),
 	Target = b4_target_instance("acme", Tgt),
 	{Src, Rule, fun(_Ctx) -> {connect, [Target]} end}.
+
+%% A label retired after the rule was created must stop the rule writing it,
+%% with the reason add_relationship gives.
+firing_conn_mandatory_retired_label_fails(_Config) ->
+	{Src, Rule, Char, _Recip, R} = labelled_rule_fixture(mandatory),
+	ok = graphdb_mgr:retire_node(Char),
+	NodesTab = graphdb_ns:node_table(proj()),
+	RelsTab = graphdb_ns:rel_table(proj()),
+	Before = {mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)},
+	{error, Reason, Report} =
+		graphdb_instance:create_instance(proj(), "car1", Src, root(), R),
+	?assertEqual({invalid_connection_labels, Rule, {endpoint_retired, Char}},
+		Reason),
+	?assertEqual(failed, maps:get(status, b4_single_outcome(Report))),
+	?assertEqual(Before,
+		{mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)}).
+
+%% The reciprocal counts too, and unretiring it lets the rule connect again.
+firing_conn_auto_retired_label_survives(_Config) ->
+	{Src, Rule, Char, Recip, R} = labelled_rule_fixture(auto),
+	ok = graphdb_mgr:retire_node(Recip),
+	{ok, Root1, Report1} =
+		graphdb_instance:create_instance(proj(), "car1", Src, root(), R),
+	?assertEqual([], b4_conn_targets(Root1, Char)),
+	Outcome = b4_single_outcome(Report1),
+	?assertEqual(failed, maps:get(status, Outcome)),
+	?assertEqual({invalid_connection_labels, Rule, {endpoint_retired, Recip}},
+		maps:get(reason, Outcome)),
+	ok = graphdb_mgr:unretire_node(Recip),
+	{ok, Root2, Report2} =
+		graphdb_instance:create_instance(proj(), "car2", Src, root(), R),
+	?assertMatch([_], b4_conn_targets(Root2, Char)),
+	?assertEqual(connected, maps:get(status, b4_single_outcome(Report2))).
+
+%% A retired target is refused, as add_relationship refuses it.
+firing_conn_mandatory_retired_target_fails(_Config) ->
+	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
+	{ok, _} = graphdb_rules:create_connection_rule(
+		environment, "car-made-by", Src, Char, Recip, Tgt, mandatory, {1, 1}),
+	Target = b4_target_instance("acme", Tgt),
+	ok = graphdb_mgr:retire_node(proj(), Target),
+	NodesTab = graphdb_ns:node_table(proj()),
+	RelsTab = graphdb_ns:rel_table(proj()),
+	Before = {mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)},
+	{error, Reason, Report} = graphdb_instance:create_instance(proj(), "car1",
+		Src, root(), fun(_Ctx) -> {connect, [Target]} end),
+	?assertEqual({invalid_connection_target, {endpoint_retired, Target}}, Reason),
+	?assertEqual(failed, maps:get(status, b4_single_outcome(Report))),
+	?assertEqual(Before,
+		{mnesia:table_info(NodesTab, size), mnesia:table_info(RelsTab, size)}).
+
+%% An auto rule reports the retired target and still connects the live one.
+firing_conn_auto_retired_target_survives(_Config) ->
+	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
+	{ok, _} = graphdb_rules:create_connection_rule(
+		environment, "car-made-by", Src, Char, Recip, Tgt, auto, {1, unbounded}),
+	Retired = b4_target_instance("acme", Tgt),
+	Live = b4_target_instance("bolts", Tgt),
+	ok = graphdb_mgr:retire_node(proj(), Retired),
+	{ok, Root, Report} = graphdb_instance:create_instance(proj(), "car1",
+		Src, root(), fun(_Ctx) -> {connect, [Retired, Live]} end),
+	?assertEqual([Live], b4_conn_targets(Root, Char)),
+	?assertEqual([{endpoint_retired, Retired}],
+		[R || #{outcomes := Os} <- Report,
+			#{status := failed, reason := R} <- Os]).
+
+%% A valid rule, its two labels, and a resolver that connects to a valid
+%% target.
+labelled_rule_fixture(Mode) ->
+	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
+	{ok, Rule} = graphdb_rules:create_connection_rule(
+		environment, "car-made-by", Src, Char, Recip, Tgt, Mode, {1, 1}),
+	Target = b4_target_instance("acme", Tgt),
+	{Src, Rule, Char, Recip, fun(_Ctx) -> {connect, [Target]} end}.
 
 firing_conn_auto_connected(_Config) ->
 	{Src, Tgt, Char, Recip} = b4_conn_classes("Car", "Mfr", "made_by", "makes"),
