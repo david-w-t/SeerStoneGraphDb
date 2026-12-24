@@ -73,7 +73,9 @@
 -export([
 	effective_connection_rules_returns_specs/1,
 	effective_connection_rules_excludes_composition/1,
-	effective_connection_rules_project_scope_empty/1
+	effective_connection_rules_project_scope_empty/1,
+	effective_reads_skip_retired_rules/1,
+	retired_rule_does_not_shadow_ancestor/1
 ]).
 
 %%---------------------------------------------------------------------
@@ -272,7 +274,9 @@ groups() ->
 			non_class_nref_empty,
 			effective_connection_rules_returns_specs,
 			effective_connection_rules_excludes_composition,
-			effective_connection_rules_project_scope_empty
+			effective_connection_rules_project_scope_empty,
+			effective_reads_skip_retired_rules,
+			retired_rule_does_not_shadow_ancestor
 		]},
 		{cache_audit, [], [
 			verify_caches_passes_after_rule_creation
@@ -1297,6 +1301,52 @@ effective_connection_rules_project_scope_empty(_Config) ->
 	Source = make_class("Car"),
 	?assertEqual({ok, []},
 		graphdb_rules:effective_connection_rules({project, ?DUMMY_PROJECT}, Source)).
+
+%% A retired rule leaves the reads that drive firing, both kinds alike, but
+%% stays in the administrative reads so it can be found and unretired.
+effective_reads_skip_retired_rules(_Config) ->
+	Car = make_class("Car"),
+	Eng = make_class("Engine"),
+	Mfr = make_class("Manufacturer"),
+	{Char, Recip} = make_rel_pair("made_by", "manufactures"),
+	{ok, Comp} = graphdb_rules:create_composition_rule(
+		environment, "has-engine", Car, Eng, mandatory, {1, 1}),
+	{ok, Conn} = graphdb_rules:create_connection_rule(
+		environment, "car-made-by", Car, Char, Recip, Mfr, mandatory, {1, 1}),
+	ok = graphdb_mgr:retire_node(Comp),
+	{ok, Levels1} = graphdb_rules:effective_rules_for_class(environment, Car),
+	?assertEqual([Conn], rule_nrefs_at(Car, Levels1)),
+	ok = graphdb_mgr:retire_node(Conn),
+	?assertEqual({ok, []},
+		graphdb_rules:effective_rules_for_class(environment, Car)),
+	?assertEqual({ok, []},
+		graphdb_rules:effective_connection_rules(environment, Car)),
+	{ok, Attached} = graphdb_rules:rules_for_class(environment, Car),
+	?assertEqual([Comp, Conn], lists:sort([N#node.nref || N <- Attached])),
+	?assertMatch({ok, #node{}}, graphdb_rules:get_rule(environment, Comp)),
+	ok = graphdb_mgr:unretire_node(Comp),
+	{ok, Levels2} = graphdb_rules:effective_rules_for_class(environment, Car),
+	?assertEqual([Comp], rule_nrefs_at(Car, Levels2)).
+
+%% The subclass rule would win over the superclass rule for the same child;
+%% once retired it must not, and the superclass rule fires instead.
+retired_rule_does_not_shadow_ancestor(_Config) ->
+	Vehicle = make_class("Vehicle"),
+	{ok, Car} = graphdb_class:create_class("Car", Vehicle),
+	Eng = make_class("Engine"),
+	{ok, Far} = graphdb_rules:create_composition_rule(
+		environment, "v-engine", Vehicle, Eng, mandatory, {1, 1}),
+	{ok, Near} = graphdb_rules:create_composition_rule(
+		environment, "c-engine", Car, Eng, mandatory, {2, 2}),
+	Resolver = graphdb_rules:default_conflict_resolver(),
+	Planned = fun() ->
+		{ok, #{mandatory_children := Kids}} =
+			graphdb_rules:plan_composition_firing(environment, Car, Resolver),
+		[(maps:get(rule, K))#node.nref || K <- Kids]
+	end,
+	?assertEqual([Near, Near], Planned()),
+	ok = graphdb_mgr:retire_node(Near),
+	?assertEqual([Far], Planned()).
 
 
 %%=============================================================================

@@ -24,6 +24,7 @@
 %% Rev B Date: December 2026 Author: (completion of Dallas Noyes's design)
 %% create_connection_rule refuses labels that could not label a
 %% connection between two instances (graphdb_attr:check_connection_labels/4).
+%% Retired rules are left out of the effective reads, so they do not fire.
 %%---------------------------------------------------------------------
 -module(graphdb_rules).
 -behaviour(gen_server).
@@ -142,7 +143,8 @@
 	reciprocal_nref_attr,
 	mode_attr,
 	multiplicity_attr,
-	name_pattern_attr
+	name_pattern_attr,
+	retired_nref			%% integer() -- seeded `retired` marker
 }).
 
 
@@ -266,7 +268,7 @@ connection_rules_for_class(Scope, ClassNref) ->
 %% grouped by the class it is attached to, nearest-first (ClassNref itself
 %% first), each rule paired with that attachment's deployment map
 %% (#{mode, multiplicity, template}).  Both rule kinds are returned; callers
-%% filter inline.  Levels contributing no rules are omitted.
+%% filter inline.  Retired rules, and levels contributing no rules, are omitted.
 %% {project, Project} -> {ok, []}.
 %%
 %% Does NOT resolve override/shadow/conflict -- every level's rules are
@@ -411,7 +413,8 @@ init([]) ->
 		{AppliesTo, AppliedBy} =
 			ensure_rel_attr_pair("applies_to", "applied_by",
 								 ?NREF_INST_REL_ATTRS),
-		InstAttr = instantiable_marker_nref(),
+		{ok, #{instantiable := InstAttr, retired := RetAttr}} =
+			graphdb_attr:seeded_nrefs(),
 		RuleNref = ensure_meta_class("Rule", ?NREF_CLASSES,
 					   [#{attribute => InstAttr, value => false}]),
 		CompNref = ensure_meta_class("CompositionRule", RuleNref, []),
@@ -435,7 +438,8 @@ init([]) ->
 			reciprocal_nref_attr       = ReciprocalAttr,
 			mode_attr                  = ModeAttr,
 			multiplicity_attr          = MultAttr,
-			name_pattern_attr          = NamePatternAttr
+			name_pattern_attr          = NamePatternAttr,
+			retired_nref               = RetAttr
 		}}
 	catch
 		throw:{error, Reason} ->
@@ -666,12 +670,6 @@ class_has_name(#node{attribute_value_pairs = AVPs}, Name) ->
 		(#{attribute := ?NAME_ATTR_CLASS, value := V}) -> V =:= Name;
 		(_) -> false
 	end, AVPs).
-
-%% instantiable_marker_nref/0 -> InstAttrNref
-%% Reads the seeded `instantiable' marker nref from graphdb_attr.
-instantiable_marker_nref() ->
-	{ok, #{instantiable := InstAttr}} = graphdb_attr:seeded_nrefs(),
-	InstAttr.
 
 
 %%---------------------------------------------------------------------
@@ -934,11 +932,18 @@ ancestor_nrefs(ClassNref) ->
 %% attached_rules_with_deployment(ClassNref, State) -> [{#node{}, map()}]
 %% Deployment-preserving sibling of attached_rules/2: each rule attached
 %% directly to ClassNref paired with the deployment map decoded from its
-%% applies_to arc.
+%% applies_to arc.  Unlike attached_rules/2 it leaves out retired rules: every
+%% firing read comes through here, before conflicts are resolved, so a retired
+%% rule neither fires nor shadows another.
 attached_rules_with_deployment(ClassNref, State) ->
 	[ {RuleNode, decode_deployment(Arc#relationship.avps, State)}
 	  || Arc <- applies_to_arcs(ClassNref, State),
-		 RuleNode <- mnesia:dirty_read(nodes, Arc#relationship.target_nref) ].
+		 RuleNode <- mnesia:dirty_read(nodes, Arc#relationship.target_nref),
+		 not is_retired(RuleNode, State) ].
+
+%% is_retired(#node{}, State) -> boolean()
+is_retired(RuleNode, State) ->
+	content_avp_value(RuleNode, State#state.retired_nref) =:= true.
 
 %% decode_deployment(AVPs, State) -> map()
 %% Decodes an applies_to arc's deployment AVPs into the symbolic Deployment map

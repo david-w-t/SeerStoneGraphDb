@@ -850,7 +850,8 @@ resolve_rules([{Rule, Deploy, Spec} | Rest], SourceNref, Ctx, Acc) ->
 						conn_outcome_base(SourceNref, Spec, Status)),
 					resolve_rules(Rest, SourceNref, Ctx, Acc1);
 				{connect, List} ->
-					case check_rule_labels(List, Rule, Spec) of
+					case check_rule_labels(List, Rule, Spec,
+							maps:get(ret_attr, Ctx)) of
 						ok ->
 							connect_targets(Mode, List, Rule, Deploy, Spec,
 											SourceNref, Rest, Ctx, Acc);
@@ -866,15 +867,25 @@ resolve_rules([{Rule, Deploy, Spec} | Rest], SourceNref, Ctx, Acc) ->
 			end
 	end.
 
-%% check_rule_labels(Targets, Rule, Spec) -> ok | {error, Reason}
-%% The rule's labels passed this check when it was created, but its AVPs can
-%% be edited since, and firing writes its rows without add_relationship.
-check_rule_labels([], _Rule, _Spec) ->
+%% check_rule_labels(Targets, Rule, Spec, RetAttr) -> ok | {error, Reason}
+%% The rule's labels passed the label check when it was created, but since then
+%% its AVPs can be edited and a label retired, and firing writes its rows
+%% without add_relationship.  Retirement is checked first, as there.
+check_rule_labels([], _Rule, _Spec, _RetAttr) ->
 	ok;
 check_rule_labels(_Targets, #node{nref = RuleNref},
-		#{characterization := Char, reciprocal := Recip}) ->
-	case graphdb_attr:check_connection_labels(Char, Recip, instance,
-			instance) of
+		#{characterization := Char, reciprocal := Recip}, RetAttr) ->
+	Labels = [{N, AVPs} || L <- [Char, Recip],
+		#node{nref = N, attribute_value_pairs = AVPs}
+			<- mnesia:dirty_read(nodes, L)],
+	Check = case first_retired(Labels, RetAttr) of
+		{retired, Nref} ->
+			{error, {endpoint_retired, Nref}};
+		none ->
+			graphdb_attr:check_connection_labels(Char, Recip, instance,
+				instance)
+	end,
+	case Check of
 		ok              -> ok;
 		{error, Reason} -> {error, {invalid_connection_labels, RuleNref, Reason}}
 	end.
@@ -892,7 +903,8 @@ connect_targets(mandatory, List, Rule, Deploy, Spec, SourceNref, Rest, Ctx,
 		{Rows, Auto, Rep}) ->
 	Project = maps:get(project, Ctx),
 	TClass = maps:get(target_class, Spec),
-	case partition_targets(List, TClass, SourceNref, Project) of
+	case partition_targets(List, TClass, SourceNref, Project,
+			maps:get(ret_attr, Ctx)) of
 		{error, Reason} ->
 			%% an invalid target on a committed mandatory rule aborts the create
 			{error, {invalid_connection_target, Reason},
@@ -921,7 +933,8 @@ connect_targets(auto, List, Rule, Deploy, Spec, SourceNref, Rest, Ctx,
 		{Rows, Auto, Rep}) ->
 	Project = maps:get(project, Ctx),
 	TClass = maps:get(target_class, Spec),
-	{Valid, Invalid} = split_valid(List, TClass, SourceNref, Project),
+	{Valid, Invalid} = split_valid(List, TClass, SourceNref, Project,
+		maps:get(ret_attr, Ctx)),
 	%% auto does NOT enforce the floor -- Min is ignored; only Max caps.
 	{_Min, Max} = maps:get(multiplicity, Deploy, {1, 1}),
 	ToConnect = cap(Valid, Max),
@@ -940,28 +953,28 @@ connect_targets(auto, List, Rule, Deploy, Spec, SourceNref, Rest, Ctx,
 				  targets => ToConnect, project => Project},
 	resolve_rules(Rest, SourceNref, Ctx, {Rows, Auto ++ [AutoEntry], Rep1}).
 
-%% split_valid(List, TClass, SourceNref, Project) ->
+%% split_valid(List, TClass, SourceNref, Project, RetAttr) ->
 %%     {Valid :: [Target], Invalid :: [{Target, Reason}]}
 %% For AUTO: partition rather than abort -- invalids are reported, valids written.
-split_valid(List, TClass, SourceNref, Project) ->
+split_valid(List, TClass, SourceNref, Project, RetAttr) ->
 	lists:foldr(
 		fun(T, {Vs, Is}) ->
-			case validate_target(T, TClass, SourceNref, Project) of
+			case validate_target(T, TClass, SourceNref, Project, RetAttr) of
 				ok              -> {[T | Vs], Is};
 				{error, Reason} -> {Vs, [{T, Reason} | Is]}
 			end
 		end, {[], []}, List).
 
-%% partition_targets(List, TargetClass, SourceNref, Project) ->
+%% partition_targets(List, TargetClass, SourceNref, Project, RetAttr) ->
 %%     {ok, [Target]} | {error, R}
 %% For a MANDATORY rule: the first invalid target aborts with its reason; an
 %% all-valid list returns the (order-preserved) valid targets.
-partition_targets([], _TClass, _SourceNref, _Project) ->
+partition_targets([], _TClass, _SourceNref, _Project, _RetAttr) ->
 	{ok, []};
-partition_targets([T | Rest], TClass, SourceNref, Project) ->
-	case validate_target(T, TClass, SourceNref, Project) of
+partition_targets([T | Rest], TClass, SourceNref, Project, RetAttr) ->
+	case validate_target(T, TClass, SourceNref, Project, RetAttr) of
 		ok ->
-			case partition_targets(Rest, TClass, SourceNref, Project) of
+			case partition_targets(Rest, TClass, SourceNref, Project, RetAttr) of
 				{ok, Vs}         -> {ok, [T | Vs]};
 				{error, _} = Err -> Err
 			end;
@@ -1006,26 +1019,36 @@ conn_fail(Reason, CulpritRule, Spec, RepAcc) ->
 		  target_class => maps:get(target_class, Spec)}).
 
 %%-----------------------------------------------------------------------------
-%% validate_target(Target, TargetClass, SourceNref, Project) -> ok | {error, Reason}
+%% validate_target(Target, TargetClass, SourceNref, Project, RetAttr) ->
+%%     ok | {error, Reason}
 %%
-%% Target is a bare nref or {Nref, {Fwd, Rev}}.  Valid iff the nref exists, is a
-%% kind=instance node, and is an instance of TargetClass or a subclass of it.
+%% Target is a bare nref or {Nref, {Fwd, Rev}}.  Valid iff the nref exists, is
+%% not retired, is a kind=instance node, and is an instance of TargetClass or
+%% a subclass of it.
 %% No self-check is needed: the source is uncommitted at RESOLVE, so a readable
 %% instance is necessarily distinct from it.
 %%-----------------------------------------------------------------------------
-validate_target(Target, TargetClass, _SourceNref, Project) ->
+validate_target(Target, TargetClass, _SourceNref, Project, RetAttr) ->
 	Nref = target_nref(Target),
 	case mnesia:dirty_read(graphdb_ns:node_table(Project), Nref) of
-		[#node{kind = instance, classes = Classes}] ->
-			case lists:any(
-					fun(C) -> graphdb_class:class_in_ancestry(TargetClass, C) end,
-					Classes) of
-				true  -> ok;
-				false -> {error, {target_class_mismatch, Nref, TargetClass}}
+		[#node{attribute_value_pairs = AVPs} = Node] ->
+			case is_retired(AVPs, RetAttr) of
+				true  -> {error, {endpoint_retired, Nref}};
+				false -> validate_target_class(Node, TargetClass)
 			end;
-		[#node{}] -> {error, {target_not_an_instance, Nref}};
-		[]        -> {error, {target_not_found, Nref}}
+		[] -> {error, {target_not_found, Nref}}
 	end.
+
+validate_target_class(#node{nref = Nref, kind = instance, classes = Classes},
+		TargetClass) ->
+	case lists:any(
+			fun(C) -> graphdb_class:class_in_ancestry(TargetClass, C) end,
+			Classes) of
+		true  -> ok;
+		false -> {error, {target_class_mismatch, Nref, TargetClass}}
+	end;
+validate_target_class(#node{nref = Nref}, _TargetClass) ->
+	{error, {target_not_an_instance, Nref}}.
 
 %% target_nref(Target) -> integer()
 target_nref(Nref) when is_integer(Nref)             -> Nref;

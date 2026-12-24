@@ -453,6 +453,9 @@ to touch either attribute: `{reserved_attribute, Nref}`.
 A rule that fails the check when it fires reports
 `{invalid_connection_labels, RuleNref, Reason}`: a mandatory rule stops the
 instance being created, an auto rule leaves it created but not connected.
+Firing also refuses a label retired since the rule was created, with `Reason`
+`{endpoint_retired, Label}`, as `add_relationship` does. A retired target is an
+invalid target: `{endpoint_retired, Target}`.
 
 Labels under 14 and 15 can be created but cannot yet label a connection: both
 ends of a connection must belong to a class, which only instances do.
@@ -891,7 +894,8 @@ Architectural shape:
   owning class's outgoing `applies_to` arcs. `effective_rules_for_class/2`
   additionally walks the class's taxonomy ancestors:
   a nearest-first, deployment-bearing gather of every rule attached to the
-  class and its superclasses, grouped by attaching class. It resolves
+  class and its superclasses, grouped by attaching class. It leaves out
+  retired rules, so they neither fire nor shadow another rule. It resolves
   nothing — additive-vs-shadow is the firing engine's job (conflict
   precedence; see below).
 - **Composition firing.** `graphdb_instance:create_instance/3` calls

@@ -405,13 +405,14 @@ meta-ontology. Phases A, B1, B2, B3, B4, and B5 are implemented; Phases C–F
 are tracked in `TASKS.md`.
 
 - `create_composition_rule/6,7,8` (scope, name, parent_class, child_class, mode, multiplicity [, template_nref] [, opts]); `multiplicity :: {Min, Max}` where `Min :: non_neg_integer()`, `Max :: pos_integer() | unbounded` (`unbounded` legal only as `Max`); `opts #{name_pattern => string()}` sets the naming pattern for auto-named child instances
-- `create_connection_rule/8,9` (scope, name, source_class, characterization, **reciprocal**, target_class, mode, multiplicity [, template_nref]); same `{Min, Max}` multiplicity shape. The `reciprocal` arg (B4-D3) is the reverse arc label, stored as a `reciprocal_nref` content AVP; it supersedes the Phase A `/7,/8` forms (no reciprocal). The two labels must pass `graphdb_attr:check_connection_labels/4` for instance → instance, here and again when the rule fires (`{invalid_connection_labels, RuleNref, Reason}`)
+- `create_connection_rule/8,9` (scope, name, source_class, characterization, **reciprocal**, target_class, mode, multiplicity [, template_nref]); same `{Min, Max}` multiplicity shape. The `reciprocal` arg (B4-D3) is the reverse arc label, stored as a `reciprocal_nref` content AVP; it supersedes the Phase A `/7,/8` forms (no reciprocal). The two labels must pass `graphdb_attr:check_connection_labels/4` for instance → instance, here and again when the rule fires (`{invalid_connection_labels, RuleNref, Reason}`); firing also refuses a retired label (`Reason` = `{endpoint_retired, Label}`) and a retired target (`{endpoint_retired, Target}`)
 - `get_rule/2`, `rules_for_class/2`, `composition_rules_for_class/2`, `connection_rules_for_class/2`, `list_rules/1`
 - `effective_rules_for_class/2` (F4 B1) — taxonomy-walking read:
   every rule attached to a class **and its taxonomy ancestors**, grouped by
   attaching class nearest-first, each paired with its `applies_to`-arc
-  deployment (`mode`/`multiplicity`/`template`). Resolves nothing; the B2+
-  firing engines consume it.
+  deployment (`mode`/`multiplicity`/`template`). Leaves out retired rules
+  (`rules_for_class/2`, `get_rule/2` and `list_rules/1` still return them).
+  Resolves nothing; the B2+ firing engines consume it.
 - `effective_connection_rules/2` (F4 B4) — the connection-filtered companion:
   the effective rules of a class restricted to the ConnectionRule meta-class,
   each paired with its deployment and a content spec
