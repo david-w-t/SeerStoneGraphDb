@@ -636,8 +636,9 @@ ensure_remote_reference_class() ->
 %%-----------------------------------------------------------------------------
 %% find_subclass_by_name(ParentNref, Name) -> {ok, Nref} | not_found
 %%
-%% Searches the direct taxonomy children of ParentNref for a class node
-%% whose NAME_ATTR_CLASS AVP matches Name.  Runs in one Mnesia transaction.
+%% Searches the direct taxonomy children of ParentNref for a seed class
+%% whose NAME_ATTR_CLASS AVP matches Name.  Users may add a class of the
+%% same name there; it is not found.  Runs in one Mnesia transaction.
 %% Throws {error, Reason} on transaction failure.
 %%-----------------------------------------------------------------------------
 find_subclass_by_name(ParentNref, Name) ->
@@ -648,7 +649,9 @@ find_subclass_by_name(ParentNref, Name) ->
 					  A#relationship.kind =:= taxonomy,
 					  A#relationship.characterization =:= ?ARC_CLS_CHILD],
 		Nodes = lists:flatmap(fun(N) -> mnesia:read(nodes, N) end, ChildNrefs),
-		lists:search(fun(N) -> class_has_name(N, Name) end, Nodes)
+		lists:search(fun(#node{nref = Nref} = N) ->
+			Nref < ?NREF_START andalso class_has_name(N, Name)
+		end, Nodes)
 	end,
 	case graphdb_mgr:transaction(F) of
 		{ok, {value, #node{nref = Nref}}} -> {ok, Nref};
@@ -1664,7 +1667,9 @@ with_home(Project, Fun) when is_function(Fun, 1) ->
 %% apply_avp_updates/2 (merge/upsert/delete).  The ?ARC_TEMPLATE scope AVP is
 %% protected -- any update targeting it aborts.  Same not-found / ambiguity
 %% arms as remove.  The Template AVP at index 0 survives because no update may
-%% reference it.  The row lives in Home's relationships table (SP2).
+%% reference it.  The row lives in Home's relationships table (SP2).  A rule's
+%% applies_to row keeps a valid mode and multiplicity
+%% (graphdb_rules:check_deployment_edit/2).
 %%-----------------------------------------------------------------------------
 update_relationship_avps_in_txn(Home, SourceNref, CharNref, TargetNref,
 		TemplateSpec, Updates) ->
@@ -1679,12 +1684,23 @@ update_relationship_avps_in_txn(Home, SourceNref, CharNref, TargetNref,
 				{ambiguous, Templates} ->
 					mnesia:abort({ambiguous_relationship, Templates});
 				{ok, Row} ->
+					ok = guard_rule_deployment(Home, CharNref, Updates),
 					New = graphdb_mgr:apply_avp_updates(
 						Row#relationship.avps, Updates),
 					mnesia:write(graphdb_ns:rel_table(Home),
 						Row#relationship{avps = New}, write)
 			end
 	end.
+
+%% Abort if an update would leave a rule without a valid mode or
+%% multiplicity.  Rules live only in the environment.
+guard_rule_deployment(environment, CharNref, Updates) ->
+	case graphdb_rules:check_deployment_edit(CharNref, Updates) of
+		ok              -> ok;
+		{error, Reason} -> mnesia:abort(Reason)
+	end;
+guard_rule_deployment(_Project, _CharNref, _Updates) ->
+	ok.
 
 %% True iff any update map targets the protected ?ARC_TEMPLATE scope AVP.
 has_template_update(Updates) ->

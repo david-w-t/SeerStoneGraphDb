@@ -1056,6 +1056,8 @@ do_update_node_avps(Project, Nref, AVPs, State0) ->
 %% if any update targets the seeded `retired` attribute, and
 %% {reserved_attribute, A} if any targets a label's recorded facts. Aborts
 %% {unknown_attribute, A} if any UPSERT references a non-attribute node.
+%% An environment rule keeps a valid child / target class
+%% (graphdb_rules:check_content_edit/2).
 %% Applies the merge and writes the node back. RetAttr is resolved by the
 %% caller OUTSIDE the transaction (load-bearing: no gen_server call in-txn).
 %%-----------------------------------------------------------------------------
@@ -1069,6 +1071,7 @@ update_node_avps_in_txn(Home, Nref, AVPs, RetAttr) ->
 			ok = guard_label_facts(AVPs),
 			ok = guard_instance_only(Node#node.attribute_value_pairs, AVPs),
 			ok = guard_attribute_existence(AVPs),
+			ok = guard_rule_content(Home, Node#node.classes, AVPs),
 			New = apply_avp_updates(Node#node.attribute_value_pairs, AVPs),
 			mnesia:write(NodesTab, Node#node{attribute_value_pairs = New}, write)
 	end.
@@ -1090,6 +1093,16 @@ guard_label_facts(AVPs) ->
 		[]         -> ok;
 		[Attr | _] -> mnesia:abort({reserved_attribute, Attr})
 	end.
+
+%% Abort if an update would leave a rule without a valid class to refer to.
+%% Rules live only in the environment.
+guard_rule_content(environment, Classes, AVPs) ->
+	case graphdb_rules:check_content_edit(Classes, AVPs) of
+		ok              -> ok;
+		{error, Reason} -> mnesia:abort(Reason)
+	end;
+guard_rule_content(_Project, _Classes, _AVPs) ->
+	ok.
 
 %% Abort if any UPSERT references a node that is not an existing attribute
 %% node. Deletes (no `value` key) are skipped -- removing a reference does

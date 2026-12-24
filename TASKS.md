@@ -626,11 +626,23 @@ Found in review of Piece C, all older than it:
   with `{invalid_connection_labels, RuleNref, {endpoint_retired, Label}}`.
   A retired target instance had the same gap and is now refused with
   `{endpoint_retired, Target}`
-- a connection rule can still be created with a label that is already retired;
-  it is refused only when it fires
-- a rule's target class, mode and multiplicity can be edited without validation
-- `graphdb_rules:ensure_rel_attr_pair/3` finds `applies_to` by name among nodes
-  users can add to; it should prefer the one below `?NREF_START`
+- a connection rule could be created with a label that was already retired —
+  IMPLEMENTED (2026-12-24): refused with `{endpoint_retired, Label}`
+- a rule's target class, mode and multiplicity could be edited without
+  validation — IMPLEMENTED (2026-12-24): edits get the creation checks, a
+  composition rule's child class included, and none of them can be deleted
+- `graphdb_rules:ensure_rel_attr_pair/3` found `applies_to` by name among nodes
+  users can add to — IMPLEMENTED (2026-12-24): only a seed is found now
+
+Found while fixing those:
+
+- the seed classes `Rule`, `CompositionRule`, `ConnectionRule`, `Remote
+  Reference` and `Human Language` were found by name where users can create
+  classes — IMPLEMENTED (2026-12-24): only a seed is found now. This and the
+  `applies_to` lookup were harmless only because Mnesia returns arcs in id
+  order and the seed's came first
+- a rule's `template_nref` could be edited without validation — IMPLEMENTED
+  (2026-12-24): checked as at creation; it may still be deleted
 
 **Defect (Important, pre-existing, found during Piece A) — booting the real
 `graphdb` application on an empty data directory — IMPLEMENTED

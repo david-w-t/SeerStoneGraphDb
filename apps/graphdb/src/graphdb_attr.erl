@@ -164,7 +164,8 @@
 		%% Cross-worker stamping
 		retro_stamp_attribute_types/0,
 		%% Cross-worker lookup (graphdb_language, graphdb_rules init/1 seeding)
-		find_attribute_by_name/2
+		find_attribute_by_name/2,
+		find_seed_attribute_by_name/2
 		]).
 
 %%---------------------------------------------------------------------
@@ -565,10 +566,25 @@ ensure_seed(Name, ParentNref) ->
 %% match; duplicate names are not expected in a well-formed library.
 %%-----------------------------------------------------------------------------
 find_attribute_by_name(ParentNref, Name) ->
+	find_attribute(ParentNref, fun(N) -> node_has_name(N, Name) end).
+
+%%-----------------------------------------------------------------------------
+%% find_seed_attribute_by_name(ParentNref, Name) -> {ok, Nref} | not_found
+%%
+%% As find_attribute_by_name/2, but only a seed (below ?NREF_START) is
+%% found.  For a worker locating its own seeds under a parent that users can
+%% add to, where a user's attribute may have the same name.
+%%-----------------------------------------------------------------------------
+find_seed_attribute_by_name(ParentNref, Name) ->
+	find_attribute(ParentNref, fun(#node{nref = Nref} = N) ->
+		Nref < ?NREF_START andalso node_has_name(N, Name)
+	end).
+
+find_attribute(ParentNref, Pred) ->
 	F = fun() ->
 		Children = downward_children_by_arc(ParentNref, ?ARC_ATTR_CHILD,
 			taxonomy),
-		case lists:search(fun(N) -> node_has_name(N, Name) end, Children) of
+		case lists:search(Pred, Children) of
 			{value, #node{nref = Nref}} -> {ok, Nref};
 			false                       -> not_found
 		end

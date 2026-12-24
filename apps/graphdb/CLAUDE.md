@@ -405,7 +405,13 @@ meta-ontology. Phases A, B1, B2, B3, B4, and B5 are implemented; Phases C–F
 are tracked in `TASKS.md`.
 
 - `create_composition_rule/6,7,8` (scope, name, parent_class, child_class, mode, multiplicity [, template_nref] [, opts]); `multiplicity :: {Min, Max}` where `Min :: non_neg_integer()`, `Max :: pos_integer() | unbounded` (`unbounded` legal only as `Max`); `opts #{name_pattern => string()}` sets the naming pattern for auto-named child instances
-- `create_connection_rule/8,9` (scope, name, source_class, characterization, **reciprocal**, target_class, mode, multiplicity [, template_nref]); same `{Min, Max}` multiplicity shape. The `reciprocal` arg (B4-D3) is the reverse arc label, stored as a `reciprocal_nref` content AVP; it supersedes the Phase A `/7,/8` forms (no reciprocal). The two labels must pass `graphdb_attr:check_connection_labels/4` for instance → instance, here and again when the rule fires (`{invalid_connection_labels, RuleNref, Reason}`); firing also refuses a retired label (`Reason` = `{endpoint_retired, Label}`) and a retired target (`{endpoint_retired, Target}`)
+- `create_connection_rule/8,9` (scope, name, source_class, characterization, **reciprocal**, target_class, mode, multiplicity [, template_nref]); same `{Min, Max}` multiplicity shape. The `reciprocal` arg (B4-D3) is the reverse arc label, stored as a `reciprocal_nref` content AVP; it supersedes the Phase A `/7,/8` forms (no reciprocal). The two labels must pass `graphdb_attr:check_connection_labels/4` for instance → instance, here and again when the rule fires (`{invalid_connection_labels, RuleNref, Reason}`). A retired label is refused with `{endpoint_retired, Label}`, here and as firing's `Reason`; firing also refuses a retired target (`{endpoint_retired, Target}`)
+- `check_content_edit/2` (classes, updates), `check_deployment_edit/2`
+  (char_nref, updates) — plain functions, safe in a transaction; the creation
+  checks for later edits. `update_node_avps` calls the first (a rule's child
+  or target class, and its template), `update_relationship` the second (mode
+  and multiplicity on the `applies_to` arc). Same errors as creation; deleting
+  any of these but the template is `{required_rule_attribute, Attr}`. Edited labels are checked at firing only
 - `get_rule/2`, `rules_for_class/2`, `composition_rules_for_class/2`, `connection_rules_for_class/2`, `list_rules/1`
 - `effective_rules_for_class/2` (F4 B1) — taxonomy-walking read:
   every rule attached to a class **and its taxonomy ancestors**, grouped by
@@ -545,7 +551,8 @@ Single public entry point; delegates to the specialized workers.
   permanent-tier, well-formedness (client-side), attribute-existence
   (upserts), retired-marker (use `retire_node`/`unretire_node` instead), and
   label facts (`source_kind`/`reciprocal_attribute` →
-  `{reserved_attribute, Nref}`).
+  `{reserved_attribute, Nref}`), and a rule's child / target class
+  and template (`graphdb_rules:check_content_edit/2`).
   See `docs/designs/slice-b-update-node-avps-design.md`.
 
 ---
