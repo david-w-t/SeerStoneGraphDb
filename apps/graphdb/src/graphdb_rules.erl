@@ -25,6 +25,10 @@
 %% create_connection_rule refuses labels that could not label a
 %% connection between two instances (graphdb_attr:check_connection_labels/4).
 %% Retired rules are left out of the effective reads, so they do not fire.
+%% create_connection_rule refuses a retired label.  check_content_edit/2 and
+%% check_deployment_edit/2 hold later edits to the creation checks.
+%% applies_to / applied_by and the meta-classes are looked up among the
+%% seeds only.
 %%---------------------------------------------------------------------
 -module(graphdb_rules).
 -behaviour(gen_server).
@@ -110,7 +114,9 @@
 		plan_composition_firing/3,
 		default_conflict_resolver/0,
 		rule_child_class/1,
-		rule_child_name/4
+		rule_child_name/4,
+		check_content_edit/2,
+		check_deployment_edit/2
 		]).
 
 %%---------------------------------------------------------------------
@@ -489,7 +495,7 @@ handle_call({create_composition_rule, {project, _}, _, _, _, _, _, _, _},
 handle_call({create_connection_rule, environment, Name, SourceClass, Char,
 			 Recip, TargetClass, Mode, Mult, TemplateNref}, _From, State) ->
 	Reply = case validate_connection(SourceClass, Char, Recip, TargetClass,
-									 Mode, Mult, TemplateNref) of
+									 Mode, Mult, TemplateNref, State) of
 		ok ->
 			ContentAVPs = [#{attribute => State#state.characterization_nref_attr,
 							 value => Char},
@@ -621,12 +627,13 @@ ensure_seed(Name, ParentNref) ->
 
 %% ensure_rel_attr_pair/3 -> {AppliesToNref, AppliedByNref}
 %% Find-first on the forward name; otherwise create the reciprocal pair
-%% via the public graphdb_attr API.
+%% via the public graphdb_attr API.  Users may add labels under ParentNref,
+%% so only a seed counts as found.
 ensure_rel_attr_pair(Name, RecipName, ParentNref) ->
-	case graphdb_attr:find_attribute_by_name(ParentNref, Name) of
+	case graphdb_attr:find_seed_attribute_by_name(ParentNref, Name) of
 		{ok, FwdNref} ->
-			{ok, RevNref} = graphdb_attr:find_attribute_by_name(ParentNref,
-																RecipName),
+			{ok, RevNref} = graphdb_attr:find_seed_attribute_by_name(
+				ParentNref, RecipName),
 			{FwdNref, RevNref};
 		not_found ->
 			case graphdb_attr:create_relationship_attribute_pair(
@@ -648,7 +655,8 @@ ensure_meta_class(Name, ParentNref, AVPs) ->
 	end.
 
 %% find_subclass_by_name/2 -> {ok, Nref} | not_found
-%% Taxonomy children of ParentNref whose class-name AVP matches Name.
+%% The seed class directly under ParentNref whose class-name AVP matches
+%% Name.  Users may add a class of the same name there; it is not found.
 find_subclass_by_name(ParentNref, Name) ->
 	F = fun() ->
 		Arcs = mnesia:index_read(relationships, ParentNref,
@@ -657,7 +665,9 @@ find_subclass_by_name(ParentNref, Name) ->
 				 A#relationship.kind =:= taxonomy,
 				 A#relationship.characterization =:= ?ARC_CLS_CHILD],
 		Nodes = lists:flatmap(fun(N) -> mnesia:read(nodes, N) end, Nrefs),
-		lists:search(fun(N) -> class_has_name(N, Name) end, Nodes)
+		lists:search(fun(#node{nref = Nref} = N) ->
+			Nref < ?NREF_START andalso class_has_name(N, Name)
+		end, Nodes)
 	end,
 	case graphdb_mgr:transaction(F) of
 		{ok, {value, #node{nref = Nref}}} -> {ok, Nref};
@@ -692,11 +702,11 @@ validate_composition(ParentClass, ChildClass, Mode, Mult, TemplateNref) ->
 	]).
 
 %% validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
-%%                     TemplateNref) -> ok | {error, term()}
+%%                     TemplateNref, State) -> ok | {error, term()}
 %% Firing writes its connections without going through add_relationship, so
 %% the label checks are made here; a rule always connects two instances.
 validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
-					TemplateNref) ->
+					TemplateNref, State) ->
 	chain([
 		fun() -> validate_mode(Mode) end,
 		fun() -> validate_multiplicity(Mult) end,
@@ -704,6 +714,8 @@ validate_connection(SourceClass, Char, Recip, TargetClass, Mode, Mult,
 		fun() -> validate_referenced_class(TargetClass) end,
 		fun() -> validate_characterization(Char) end,
 		fun() -> validate_reciprocal(Recip) end,
+		fun() -> validate_not_retired(Char, State) end,
+		fun() -> validate_not_retired(Recip, State) end,
 		fun() -> graphdb_attr:check_connection_labels(Char, Recip,
 			instance, instance) end,
 		fun() -> validate_template(TemplateNref) end
@@ -787,6 +799,14 @@ validate_reciprocal(Nref) ->
 			end
 	end.
 
+%% validate_not_retired(Nref, State) -> ok | {error, {endpoint_retired, Nref}}
+%% The reason add_relationship gives for a retired label.
+validate_not_retired(Nref, State) ->
+	case [N || N <- mnesia:dirty_read(nodes, Nref), is_retired(N, State)] of
+		[] -> ok;
+		_  -> {error, {endpoint_retired, Nref}}
+	end.
+
 %% validate_template(TemplateNref) -> ok | {error, atom()}
 %% undefined means "no explicit template"; otherwise the nref must be a
 %% kind=template node.
@@ -798,6 +818,61 @@ validate_template(Nref) ->
 		[#node{}]                -> {error, not_a_template};
 		[]                       -> {error, template_not_found}
 	end.
+
+
+%%---------------------------------------------------------------------
+%% Validation of later edits
+%%---------------------------------------------------------------------
+%% Rules are edited through the general node and relationship updates, which
+%% call these from inside their transaction.  Both are plain functions that
+%% take the seed nrefs from graphdb_seeds: no gen_server call.  With no seed
+%% cache loaded they check nothing.
+
+%% check_content_edit(Classes, Updates) -> ok | {error, term()}
+%% Updates to a node of the given Classes.  A rule's child or target class
+%% must stay an existing class, and its template, if any, a template.  Labels
+%% are not checked here: firing checks them every time.
+check_content_edit(Classes, Updates) ->
+	IsClass = fun validate_referenced_class/1,
+	IsTemplate = fun validate_template/1,
+	check_edit([{Attr, Need, Check}
+		|| {Meta, Label, Need, Check} <- [
+				{composition_rule, child_class_nref_attr, required, IsClass},
+				{composition_rule, template_nref_attr, optional, IsTemplate},
+				{connection_rule, target_class_nref_attr, required, IsClass},
+				{connection_rule, template_nref_attr, optional, IsTemplate}],
+		   {ok, MetaNref} <- [graphdb_seeds:nref(Meta)],
+		   lists:member(MetaNref, Classes),
+		   {ok, Attr} <- [graphdb_seeds:nref(Label)]], Updates).
+
+%% check_deployment_edit(CharNref, Updates) -> ok | {error, term()}
+%% Updates to an environment connection row labelled CharNref.  Only an
+%% applies_to row carries a deployment.
+check_deployment_edit(CharNref, Updates) ->
+	case graphdb_seeds:nref(applies_to) of
+		{ok, CharNref} ->
+			check_edit([{Attr, required, Check}
+				|| {Label, Check} <- [
+						{mode_attr, fun validate_mode/1},
+						{multiplicity_attr, fun validate_multiplicity/1}],
+				   {ok, Attr} <- [graphdb_seeds:nref(Label)]], Updates);
+		_ ->
+			ok
+	end.
+
+%% check_edit([{AttrNref, required | optional, Check}], Updates) ->
+%%     ok | {error, term()}
+%% Runs an attribute's Check on each new value.  An update with no value
+%% deletes the attribute, which is refused for a required one.
+check_edit(Checks, Updates) ->
+	chain([fun() ->
+			case {U, Need} of
+				{#{value := V}, _} -> Check(V);
+				{_, optional}      -> ok;
+				{_, required}      -> {error, {required_rule_attribute, A}}
+			end
+		end || #{attribute := A} = U <- Updates,
+			   {Attr, Need, Check} <- Checks, Attr =:= A]).
 
 
 %%---------------------------------------------------------------------

@@ -450,6 +450,11 @@ Allowed kinds come from the table or the family, never from the stamped
 `reciprocal_attribute`, the only record of it, so `update_node_avps` refuses
 to touch either attribute: `{reserved_attribute, Nref}`.
 
+Creating a rule with a retired label is refused with
+`{endpoint_retired, Label}`. A rule's child or target class, template, mode
+and multiplicity are checked when they are edited, as at creation. Only the
+template can be deleted (`{required_rule_attribute, Attr}` for the others).
+
 A rule that fails the check when it fires reports
 `{invalid_connection_labels, RuleNref, Reason}`: a mandatory rule stops the
 instance being created, an auto rule leaves it created but not connected.

@@ -125,6 +125,8 @@
 	name_pattern_is_seeded/1,
 	rules_restart_after_load_succeeds/1,
 	seeds_reciprocal_literal/1,
+	restart_ignores_user_labels_named_applies_to/1,
+	restart_ignores_user_classes_named_like_seeds/1,
 	%% composition
 	creates_composition_rule_minimal/1,
 	creates_composition_rule_with_template/1,
@@ -147,6 +149,13 @@
 	not_a_relationship_attribute_rejected/1,
 	reciprocal_not_a_relationship_attribute_rejected/1,
 	connection_rule_checks_label_pair/1,
+	retired_label_rejected/1,
+	class_edit_validated/1,
+	template_edit_validated/1,
+	deployment_edit_validated/1,
+	required_rule_attribute_not_deletable/1,
+	rule_attributes_elsewhere_not_validated/1,
+	applies_to_arc_not_addable_by_mutate/1,
 	template_not_found_rejected/1,
 	not_a_template_rejected/1,
 	invalid_mode_rejected/1,
@@ -209,7 +218,9 @@ groups() ->
 			seeds_applies_to_pair,
 			seeded_nrefs_returns_all_thirteen,
 			name_pattern_is_seeded,
-			seeds_reciprocal_literal
+			seeds_reciprocal_literal,
+			restart_ignores_user_labels_named_applies_to,
+			restart_ignores_user_classes_named_like_seeds
 		]},
 		{composition, [], [
 			creates_composition_rule_minimal,
@@ -236,6 +247,13 @@ groups() ->
 			not_a_relationship_attribute_rejected,
 			reciprocal_not_a_relationship_attribute_rejected,
 			connection_rule_checks_label_pair,
+			retired_label_rejected,
+			class_edit_validated,
+			template_edit_validated,
+			deployment_edit_validated,
+			required_rule_attribute_not_deletable,
+			rule_attributes_elsewhere_not_validated,
+			applies_to_arc_not_addable_by_mutate,
 			template_not_found_rejected,
 			not_a_template_rejected,
 			invalid_mode_rejected,
@@ -532,6 +550,52 @@ seeds_reciprocal_literal(_Config) ->
 	RuleLit = maps:get(rule_literals_group, S),
 	{ok, Recip2} = graphdb_attr:find_attribute_by_name(RuleLit, "reciprocal_nref"),
 	?assertEqual(Recip, Recip2).
+
+%% Users may add labels beside applies_to / applied_by, under any name.
+%% Mnesia returns arcs in id order, so the seed arcs get new, later ids to
+%% make the users' labels come first.
+restart_ignores_user_labels_named_applies_to(_Config) ->
+	{ok, #{applies_to := To, applied_by := By} = S1} =
+		graphdb_rules:seeded_nrefs(),
+	_ = make_rel_pair("applies_to", "applied_by"),
+	ok = renumber_arc(?NREF_INST_REL_ATTRS, ?ARC_ATTR_CHILD, To),
+	ok = renumber_arc(?NREF_INST_REL_ATTRS, ?ARC_ATTR_CHILD, By),
+	ok = gen_server:stop(graphdb_rules),
+	{ok, _} = graphdb_rules:start_link(),
+	?assertEqual({ok, S1}, graphdb_rules:seeded_nrefs()).
+
+%% Likewise for the seed classes, which three workers look up by name.
+restart_ignores_user_classes_named_like_seeds(_Config) ->
+	{ok, #{rule := Rule, composition_rule := Comp,
+		   connection_rule := Conn} = R1} = graphdb_rules:seeded_nrefs(),
+	{ok, #{lang_human := Human} = L1} = graphdb_language:seeded_nrefs(),
+	Remote = graphdb_instance:remote_reference_class(),
+	lists:foreach(fun({Name, Parent, Seed}) ->
+		{ok, _} = graphdb_class:create_class(Name, Parent),
+		ok = renumber_arc(Parent, ?ARC_CLS_CHILD, Seed)
+	end, [{"Rule", ?NREF_CLASSES, Rule},
+		  {"CompositionRule", Rule, Comp},
+		  {"ConnectionRule", Rule, Conn},
+		  {"Human Language", ?NREF_CLASSES, Human},
+		  {"Remote Reference", ?NREF_CLASSES, Remote}]),
+	lists:foreach(fun(Worker) ->
+		ok = gen_server:stop(Worker),
+		{ok, _} = Worker:start_link()
+	end, [graphdb_instance, graphdb_language, graphdb_rules]),
+	?assertEqual({Remote, {ok, L1}, {ok, R1}},
+		{graphdb_instance:remote_reference_class(),
+		 graphdb_language:seeded_nrefs(), graphdb_rules:seeded_nrefs()}).
+
+%% renumber_arc(Source, Char, Target) -> ok
+%% Gives the arc a new, later id, so that arcs written since are read first.
+renumber_arc(Source, Char, Target) ->
+	{Id, _} = rel_id_server:get_id_pair(),
+	Arc = read_arc(Source, Char, Target),
+	{atomic, ok} = mnesia:transaction(fun() ->
+		ok = mnesia:delete({relationships, Arc#relationship.id}),
+		ok = mnesia:write(relationships, Arc#relationship{id = Id}, write)
+	end),
+	ok.
 
 
 %%=============================================================================
@@ -842,6 +906,146 @@ connection_rule_checks_label_pair(_Config) ->
 		{Type, KR, {characterization_not_paired, Type}},
 		{AppliesTo, AppliedBy, {source_kind_mismatch, [class], instance}}]),
 	?assertEqual(Before, table_size(nodes)).
+
+%% Either label counts, with the reason add_relationship gives.
+retired_label_rejected(_Config) ->
+	Source = make_class("Order"),
+	Target = make_class("Customer"),
+	{Char, Recip} = make_rel_pair("placed_by", "placed"),
+	Create = fun() ->
+		graphdb_rules:create_connection_rule(environment, "x", Source, Char,
+			Recip, Target, mandatory, {1, 1})
+	end,
+	Before = table_size(nodes),
+	lists:foreach(fun(Label) ->
+		ok = graphdb_mgr:retire_node(Label),
+		?assertEqual({error, {endpoint_retired, Label}}, Create()),
+		ok = graphdb_mgr:unretire_node(Label)
+	end, [Char, Recip]),
+	?assertEqual(Before, table_size(nodes)),
+	?assertMatch({ok, _}, Create()).
+
+%% The class a rule points at gets the creation check when it is edited,
+%% through both ways of editing a node.
+class_edit_validated(_Config) ->
+	#{conn := Conn, comp := Comp, char := Char} = edit_fixture(),
+	Other = make_class("Other"),
+	{ok, #{target_class_nref_attr := TargetAttr,
+		   child_class_nref_attr := ChildAttr}} = graphdb_rules:seeded_nrefs(),
+	lists:foreach(fun({Rule, Attr}) ->
+		{ok, Before} = node_read(Rule),
+		lists:foreach(fun({Bad, Reason}) ->
+			Updates = [#{attribute => Attr, value => Bad}],
+			?assertEqual({error, Reason},
+				graphdb_mgr:update_node_avps(Rule, Updates)),
+			?assertEqual({error, Reason},
+				graphdb_mgr:mutate([{update_node_avps, Rule, Updates}]))
+		end, [{Char, referenced_not_a_class},
+			  {99999999, referenced_class_not_found},
+			  {"Car", referenced_class_not_found}]),
+		?assertEqual({ok, Before}, node_read(Rule)),
+		ok = graphdb_mgr:update_node_avps(Rule,
+			[#{attribute => Attr, value => Other}]),
+		{ok, #node{attribute_value_pairs = AVPs}} = node_read(Rule),
+		?assertEqual({ok, Other}, find_avp(AVPs, Attr))
+	end, [{Conn, TargetAttr}, {Comp, ChildAttr}]).
+
+%% The template is optional, so unlike the class it can also be taken away.
+template_edit_validated(_Config) ->
+	#{source := Source, conn := Conn, comp := Comp} = edit_fixture(),
+	{ok, #{template_nref_attr := Attr}} = graphdb_rules:seeded_nrefs(),
+	{ok, DT} = graphdb_class:default_template(Source),
+	lists:foreach(fun(Rule) ->
+		Edit = fun(U) -> graphdb_mgr:update_node_avps(Rule, [U]) end,
+		{ok, Before} = node_read(Rule),
+		?assertEqual({error, not_a_template},
+			Edit(#{attribute => Attr, value => Source})),
+		?assertEqual({error, template_not_found},
+			Edit(#{attribute => Attr, value => 99999999})),
+		?assertEqual({ok, Before}, node_read(Rule)),
+		?assertEqual(ok, Edit(#{attribute => Attr, value => DT})),
+		{ok, #node{attribute_value_pairs = AVPs}} = node_read(Rule),
+		?assertEqual({ok, DT}, find_avp(AVPs, Attr)),
+		?assertEqual(ok, Edit(#{attribute => Attr})),
+		?assertEqual({ok, Before}, node_read(Rule))
+	end, [Conn, Comp]).
+
+%% Mode and multiplicity live on the applies_to arc; mutate/1 is the only
+%% way to edit it.  Editing both directions at once is refused outright: the
+%% applied_by row carries no Template, so the two do not resolve as a pair.
+deployment_edit_validated(_Config) ->
+	#{source := Source, conn := Conn, comp := Comp} = edit_fixture(),
+	{ok, #{applies_to := To, mode_attr := ModeAttr,
+		   multiplicity_attr := MultAttr}} = graphdb_rules:seeded_nrefs(),
+	{ok, DT} = graphdb_class:default_template(Source),
+	lists:foreach(fun(Rule) ->
+		Before = read_arc(Source, To, Rule),
+		lists:foreach(fun({Attr, Bad, Reason}) ->
+			U = [#{attribute => Attr, value => Bad}],
+			lists:foreach(fun(M) ->
+				?assertEqual({error, Reason}, graphdb_mgr:mutate([M]))
+			end, [{update_relationship, Source, To, Rule, U},
+				  {update_relationship, Source, To, Rule, DT, U}]),
+			?assertMatch({error, _}, graphdb_mgr:mutate(
+				[{update_relationship_both, Source, To, Rule, {U, []}}]))
+		end, [{ModeAttr, bogus, invalid_mode},
+			  {MultAttr, {3, 1}, invalid_multiplicity},
+			  {MultAttr, 2, invalid_multiplicity}]),
+		?assertEqual(Before, read_arc(Source, To, Rule)),
+		?assertEqual({ok, [ok]}, graphdb_mgr:mutate([{update_relationship,
+			Source, To, Rule, [#{attribute => ModeAttr, value => auto},
+				#{attribute => MultAttr, value => {0, unbounded}}]}])),
+		#relationship{avps = AVPs} = read_arc(Source, To, Rule),
+		?assertEqual({ok, auto}, find_avp(AVPs, ModeAttr)),
+		?assertEqual({ok, {0, unbounded}}, find_avp(AVPs, MultAttr))
+	end, [Conn, Comp]).
+
+required_rule_attribute_not_deletable(_Config) ->
+	#{source := Source, conn := Conn, comp := Comp} = edit_fixture(),
+	{ok, #{applies_to := To, mode_attr := ModeAttr,
+		   multiplicity_attr := MultAttr, target_class_nref_attr := TargetAttr,
+		   child_class_nref_attr := ChildAttr}} = graphdb_rules:seeded_nrefs(),
+	lists:foreach(fun({Rule, Attr}) ->
+		?assertEqual({error, {required_rule_attribute, Attr}},
+			graphdb_mgr:update_node_avps(Rule, [#{attribute => Attr}]))
+	end, [{Conn, TargetAttr}, {Comp, ChildAttr}]),
+	lists:foreach(fun(Attr) ->
+		?assertEqual({error, {required_rule_attribute, Attr}},
+			graphdb_mgr:mutate([{update_relationship, Source, To, Conn,
+				[#{attribute => Attr}]}]))
+	end, [ModeAttr, MultAttr]).
+
+%% The same attributes on a node that is no rule mean nothing to firing.
+rule_attributes_elsewhere_not_validated(_Config) ->
+	Class = make_class("Plain"),
+	{ok, #{target_class_nref_attr := TargetAttr}} =
+		graphdb_rules:seeded_nrefs(),
+	?assertEqual(ok, graphdb_mgr:update_node_avps(Class,
+		[#{attribute => TargetAttr, value => "anything"}])),
+	?assertEqual(ok, graphdb_mgr:update_node_avps(Class,
+		[#{attribute => TargetAttr}])).
+
+%% A second applies_to arc would carry a deployment nobody checked.
+applies_to_arc_not_addable_by_mutate(_Config) ->
+	#{conn := Conn} = edit_fixture(),
+	Other = make_class("Other"),
+	{ok, #{applies_to := To, applied_by := By, mode_attr := ModeAttr}} =
+		graphdb_rules:seeded_nrefs(),
+	{ok, DT} = graphdb_class:default_template(Other),
+	Before = table_size(relationships),
+	?assertMatch({error, _}, graphdb_mgr:mutate([{add_relationship, Other, To,
+		Conn, By, DT, {[#{attribute => ModeAttr, value => bogus}], []}}])),
+	?assertEqual(Before, table_size(relationships)).
+
+%% A connection rule and a composition rule on one class.
+edit_fixture() ->
+	Source = make_class("Car"),
+	{Char, Recip} = make_rel_pair("made_by", "makes"),
+	{ok, Conn} = graphdb_rules:create_connection_rule(environment, "made-by",
+		Source, Char, Recip, make_class("Maker"), mandatory, {1, 1}),
+	{ok, Comp} = graphdb_rules:create_composition_rule(environment, "engine",
+		Source, make_class("Engine"), mandatory, {1, 1}),
+	#{source => Source, conn => Conn, comp => Comp, char => Char}.
 
 template_not_found_rejected(_Config) ->
 	Parent = make_class("Car"),

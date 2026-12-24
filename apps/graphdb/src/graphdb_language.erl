@@ -382,15 +382,18 @@ find_literal_by_name(Name) ->
 %%---------------------------------------------------------------------
 %% find_class_by_name(ParentNref, Name) -> Nref
 %%
-%% Finds a class-kind child of ParentNref whose class-name AVP matches
-%% Name.  Runs a Mnesia transaction.
+%% Finds the seed class under ParentNref whose class-name AVP matches
+%% Name.  Users may add a class of the same name there; it is not found.
+%% Runs a Mnesia transaction.
 %% Throws {error, Reason} if not found.
 %%---------------------------------------------------------------------
 find_class_by_name(ParentNref, Name) ->
 	F = fun() ->
 		Children = downward_children_by_arc(ParentNref, ?ARC_CLS_CHILD,
 			taxonomy),
-		lists:search(fun(N) -> class_has_name(N, Name) end, Children)
+		lists:search(fun(#node{nref = Nref} = N) ->
+			Nref < ?NREF_START andalso class_has_name(N, Name)
+		end, Children)
 	end,
 	case graphdb_mgr:transaction(F) of
 		{ok, {value, #node{nref = Nref}}} -> Nref;
